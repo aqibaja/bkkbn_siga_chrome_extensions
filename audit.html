@@ -18,14 +18,17 @@
         <div class="brand-text">
           <div class="brand-title-wrap">
             <h1 class="brand-title">SIGA Smart Audit</h1>
-            <span class="badge-tag">v2.0</span>
+            <span class="badge-tag">v2.5</span>
           </div>
-          <p class="brand-subtitle">Pemeriksa Kelengkapan File Hasil Unduhan SIGA per Kecamatan & Tabel</p>
+          <p class="brand-subtitle">Pemeriksa Kelengkapan File Hasil Unduhan SIGA (Desa, Kecamatan, &amp; Kabupaten)</p>
         </div>
       </div>
       <div class="header-actions">
         <button id="btn-reselect-folder" class="btn-secondary" style="display: none;">
           <span class="icon">📂</span> Ganti Folder
+        </button>
+        <button id="btn-reconfig" class="btn-outline" style="display: none;">
+          <span class="icon">⚙️</span> Ubah Target
         </button>
         <button id="btn-copy-summary" class="btn-outline" style="display: none;">
           <span class="icon">📋</span> Salin Ringkasan
@@ -38,37 +41,193 @@
   </header>
 
   <main class="main-container">
-    <!-- State 1: Dropzone & File Picker (Initial State) -->
+    <!-- State 1: Konfigurasi Target & Dropzone File Picker -->
     <section id="dropzone-section" class="dropzone-section">
-      <div class="dropzone-card" id="dropzone">
-        <div class="dropzone-icon-ring">
-          <span class="dropzone-icon">📁</span>
-        </div>
-        <h2 class="dropzone-title">Pilih Folder Hasil Unduhan SIGA</h2>
-        <p class="dropzone-desc">
-          Tarik dan lepaskan (drag & drop) folder yang berisi file download tabel SIGA ke sini,<br>
-          atau klik tombol di bawah untuk memilih folder dari komputer Anda.
-        </p>
-
-        <div class="dropzone-actions">
-          <button type="button" id="btn-choose-folder" class="btn-primary-glow">
-            <span class="icon">📂</span> Pilih Folder Hasil Download
-          </button>
-          <input type="file" id="folder-input" webkitdirectory directory multiple style="display: none;">
-        </div>
-
-        <div class="dropzone-features">
-          <div class="feature-item">
-            <span class="feature-icon">⚡</span>
-            <span>Mendukung subfolder (misal <code>Tabel11/</code>, <code>Tabel16/</code>) maupun 1 folder gabungan</span>
+      <div class="setup-wrapper">
+        <!-- Card 1: Konfigurasi Target Audit -->
+        <div class="config-card">
+          <div class="config-card-header">
+            <div class="config-header-icon">⚙️</div>
+            <div>
+              <h2 class="config-title">1. Pilih Target &amp; Cakupan Audit</h2>
+              <p class="config-subtitle">Tentukan apakah Anda ingin memeriksa kelengkapan tingkat Desa, Kecamatan, atau Kabupaten.</p>
+            </div>
           </div>
-          <div class="feature-item">
-            <span class="feature-icon">🔍</span>
-            <span>Otomatis membandingkan 290 kecamatan & mendeteksi file yang terlewat / gagal</span>
+
+          <div class="config-body">
+            <!-- Row 1: Tingkat Wilayah (Scope) -->
+            <div class="config-field-group">
+              <label class="field-title">🎯 Tingkat Wilayah / Cakupan Audit:</label>
+              <div class="radio-pill-grid">
+                <label class="radio-pill active" id="pill-scope-auto">
+                  <input type="radio" name="audit-scope" value="auto" checked>
+                  <span class="pill-icon">🤖</span>
+                  <div class="pill-text">
+                    <strong>Deteksi Otomatis (Rekomendasi)</strong>
+                    <small>Sistem otomatis mengenali desa / kec dari nama file &amp; folder</small>
+                  </div>
+                </label>
+
+                <label class="radio-pill" id="pill-scope-desa-kab">
+                  <input type="radio" name="audit-scope" value="desa_kab">
+                  <span class="pill-icon">🏘️</span>
+                  <div class="pill-text">
+                    <strong>Semua Desa di 1 Kab/Kota</strong>
+                    <small>Cek seluruh desa dalam satu kabupaten terpilih</small>
+                  </div>
+                </label>
+
+                <label class="radio-pill" id="pill-scope-desa-kec">
+                  <input type="radio" name="audit-scope" value="desa_kec">
+                  <span class="pill-icon">🏡</span>
+                  <div class="pill-text">
+                    <strong>Semua Desa di 1 Kecamatan</strong>
+                    <small>Cek seluruh desa dalam kecamatan spesifik</small>
+                  </div>
+                </label>
+
+                <label class="radio-pill" id="pill-scope-kec-kab">
+                  <input type="radio" name="audit-scope" value="kec_kab">
+                  <span class="pill-icon">🏛️</span>
+                  <div class="pill-text">
+                    <strong>Semua Kecamatan di 1 Kab/Kota</strong>
+                    <small>Cek seluruh kecamatan dalam satu kabupaten</small>
+                  </div>
+                </label>
+
+                <label class="radio-pill" id="pill-scope-kec-prov">
+                  <input type="radio" name="audit-scope" value="kec_prov">
+                  <span class="pill-icon">🗺️</span>
+                  <div class="pill-text">
+                    <strong>Semua Kecamatan se-Aceh</strong>
+                    <small>Audit 290 kecamatan se-Provinsi Aceh</small>
+                  </div>
+                </label>
+
+                <label class="radio-pill" id="pill-scope-kab-prov">
+                  <input type="radio" name="audit-scope" value="kab_prov">
+                  <span class="pill-icon">🏙️</span>
+                  <div class="pill-text">
+                    <strong>Kabupaten/Kota (Rekap)</strong>
+                    <small>Audit 23 Kabupaten/Kota se-Provinsi Aceh</small>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <!-- Row 2: Target Wilayah Dropdowns (Kabupaten & Kecamatan) -->
+            <div class="config-row-dropdowns" id="config-row-dropdowns">
+              <div class="config-col">
+                <label for="config-kab" class="field-label">📍 Pilih Kabupaten / Kota Target:</label>
+                <select id="config-kab" class="custom-select">
+                  <option value="">-- [Otomatis Deteksi dari Folder / File] --</option>
+                  <!-- Populated from master wilayah -->
+                </select>
+                <span class="field-hint" id="config-kab-hint">Pilih kabupaten jika ingin memfokuskan audit pada kabupaten tertentu.</span>
+              </div>
+
+              <div class="config-col" id="config-kec-col" style="display: none;">
+                <label for="config-kec" class="field-label">🏢 Pilih Kecamatan Target:</label>
+                <select id="config-kec" class="custom-select">
+                  <option value="">-- Semua Kecamatan di Kabupaten Ini --</option>
+                  <!-- Populated dynamically based on selected kabupaten -->
+                </select>
+                <span class="field-hint">Kecamatan spesifik yang ingin diaudit desanya.</span>
+              </div>
+            </div>
+
+            <!-- Row 3: Struktur Folder & Target Tabel (Sesuai Fitur Ekstensi) -->
+            <div class="config-options-split">
+              <!-- Folder Mode -->
+              <div class="config-subcard">
+                <label class="field-title">📁 Struktur Folder Download:</label>
+                <p class="field-desc">Sesuai opsi folder yang Anda pilih saat mengunduh di ekstensi:</p>
+                <div class="radio-vertical-list">
+                  <label class="radio-item">
+                    <input type="radio" name="config-folder-mode" value="auto" checked>
+                    <span><strong>🔘 Otomatis</strong> (Scan semua subfolder &amp; root)</span>
+                  </label>
+                  <label class="radio-item">
+                    <input type="radio" name="config-folder-mode" value="kab">
+                    <span><strong>📁 Buat Folder per Kab/Kota</strong> (misal <code>Aceh Selatan/</code>)</span>
+                  </label>
+                  <label class="radio-item">
+                    <input type="radio" name="config-folder-mode" value="tabel">
+                    <span><strong>📁 Buat Folder per Tabel</strong> (misal <code>Tabel11/</code>, <code>Tabel16/</code>)</span>
+                  </label>
+                  <label class="radio-item">
+                    <input type="radio" name="config-folder-mode" value="tabel_kab">
+                    <span><strong>📁 Buat Folder Tabel + Kab/Kota</strong> (misal <code>Tabel11/Aceh Selatan/</code>)</span>
+                  </label>
+                  <label class="radio-item">
+                    <input type="radio" name="config-folder-mode" value="none">
+                    <span><strong>📁 Tanpa Folder</strong> (semua file langsung di root)</span>
+                  </label>
+                </div>
+              </div>
+
+              <!-- Target Tabel Ekspektasi -->
+              <div class="config-subcard">
+                <label class="field-title">📊 Ekspektasi Tabel yang Diperiksa:</label>
+                <p class="field-desc">Tentukan daftar tabel yang wajib ada:</p>
+                <div class="radio-vertical-list">
+                  <label class="radio-item">
+                    <input type="radio" name="config-expected-tables" value="auto" checked>
+                    <span><strong>🔘 Otomatis</strong> (Hanya tabel yang ditemukan di disk)</span>
+                  </label>
+                  <label class="radio-item">
+                    <input type="radio" name="config-expected-tables" value="tahunan">
+                    <span><strong>📊 Dallap Tahunan</strong> (Tabel 11, 16, 17, 18, 19, 20)</span>
+                  </label>
+                  <label class="radio-item">
+                    <input type="radio" name="config-expected-tables" value="bulanan">
+                    <span><strong>📊 Dallap Bulanan</strong> (Tabel 1 s/d Tabel 13)</span>
+                  </label>
+                  <label class="radio-item">
+                    <input type="radio" name="config-expected-tables" value="custom">
+                    <span><strong>✏️ Kustom / Input Manual</strong> (Tentukan tabel sendiri)</span>
+                  </label>
+                </div>
+                <div id="custom-tables-wrap" style="display: none; margin-top: 8px;">
+                  <input type="text" id="input-custom-tables" class="custom-input" placeholder="Contoh: Tabel11, Tabel16, Tabel17">
+                  <small class="text-muted">Pisahkan nama tabel dengan koma.</small>
+                </div>
+              </div>
+            </div>
           </div>
-          <div class="feature-item">
-            <span class="feature-icon">🔒</span>
-            <span>Proses 100% lokal & instan di browser Anda (tidak ada file yang diunggah ke internet)</span>
+        </div>
+
+        <!-- Card 2: Dropzone File Picker -->
+        <div class="dropzone-card" id="dropzone">
+          <div class="dropzone-icon-ring">
+            <span class="dropzone-icon">📁</span>
+          </div>
+          <h2 class="dropzone-title">2. Pilih Folder Hasil Unduhan SIGA</h2>
+          <p class="dropzone-desc">
+            Tarik dan lepaskan (drag &amp; drop) folder hasil download ke area ini,<br>
+            atau klik tombol di bawah untuk memilih folder dari komputer Anda.
+          </p>
+
+          <div class="dropzone-actions">
+            <button type="button" id="btn-choose-folder" class="btn-primary-glow">
+              <span class="icon">📂</span> Pilih Folder Hasil Download
+            </button>
+            <input type="file" id="folder-input" webkitdirectory directory multiple style="display: none;">
+          </div>
+
+          <div class="dropzone-features">
+            <div class="feature-item">
+              <span class="feature-icon">⚡</span>
+              <span>Mendukung pemeriksaan <strong>6.500 Desa</strong> dan <strong>290 Kecamatan</strong> se-Aceh</span>
+            </div>
+            <div class="feature-item">
+              <span class="feature-icon">🔍</span>
+              <span>Mendukung subfolder (per Kab, per Tabel, Tabel+Kab) maupun 1 folder gabungan</span>
+            </div>
+            <div class="feature-item">
+              <span class="feature-icon">🔒</span>
+              <span>Proses 100% lokal &amp; instan di browser Anda (tidak ada file yang diunggah ke internet)</span>
+            </div>
           </div>
         </div>
       </div>
@@ -88,6 +247,33 @@
 
     <!-- State 3: Results Dashboard -->
     <section id="dashboard-section" class="dashboard-section" style="display: none;">
+      <!-- Scope Live Switcher Bar -->
+      <div class="scope-switcher-bar" id="scope-switcher-bar">
+        <div class="scope-info">
+          <span class="scope-badge" id="dashboard-scope-badge">🎯 Memuat target...</span>
+          <span class="scope-subinfo" id="dashboard-scope-subinfo">Menghitung...</span>
+        </div>
+        <div class="scope-quick-controls">
+          <span class="scope-ctrl-label">Ganti Tampilan:</span>
+          <select id="quick-scope-select" class="quick-select">
+            <option value="desa_kab">🏘️ Semua Desa di 1 Kab/Kota</option>
+            <option value="desa_kec">🏡 Semua Desa di 1 Kecamatan</option>
+            <option value="kec_kab">🏛️ Semua Kecamatan di 1 Kab/Kota</option>
+            <option value="kec_prov">🗺️ Semua Kecamatan se-Aceh (290)</option>
+            <option value="kab_prov">🏙️ Kabupaten/Kota se-Aceh (23)</option>
+          </select>
+          <select id="quick-kab-select" class="quick-select">
+            <option value="">Pilih Kabupaten</option>
+          </select>
+          <select id="quick-kec-select" class="quick-select" style="display: none;">
+            <option value="">Semua Kecamatan</option>
+          </select>
+          <button type="button" id="btn-apply-quick-scope" class="btn-quick-apply">
+            ⚡ Terapkan
+          </button>
+        </div>
+      </div>
+
       <!-- KPI Stats Grid -->
       <div class="stats-grid">
         <div class="stat-card">
@@ -117,7 +303,7 @@
             <span class="stat-icon">🗺️</span>
           </div>
           <div class="stat-content">
-            <div class="stat-label">Total Kecamatan / Wilayah</div>
+            <div class="stat-label" id="stat-target-label">Total Target Wilayah</div>
             <div class="stat-value" id="stat-total-items">0</div>
             <div class="stat-sub" id="stat-master-info">-</div>
           </div>
@@ -128,7 +314,7 @@
             <span class="stat-icon">⚠️</span>
           </div>
           <div class="stat-content">
-            <div class="stat-label">Kecamatan Kurang File</div>
+            <div class="stat-label" id="stat-missing-label">Wilayah Kurang File</div>
             <div class="stat-value text-danger" id="stat-missing-count">0</div>
             <div class="stat-sub" id="stat-missing-files-total">0 file belum terunduh</div>
           </div>
@@ -154,12 +340,12 @@
           <span class="alert-icon">💡</span>
           <div class="alert-text">
             <strong id="alert-title">Ditemukan data yang belum lengkap!</strong>
-            <span id="alert-desc">Ada beberapa kecamatan yang belum memiliki file lengkap di semua tabel. Anda dapat menyalin daftarnya atau mengirimnya ke extension untuk diunduh ulang.</span>
+            <span id="alert-desc">Ada beberapa wilayah yang belum memiliki file lengkap di semua tabel. Anda dapat menyalin daftarnya atau mengirimnya ke extension untuk diunduh ulang.</span>
           </div>
         </div>
         <div class="alert-actions">
           <button id="btn-copy-missing-only" class="btn-alert-outline">
-            📋 Salin Kecamatan Kurang
+            📋 Salin Yang Kurang
           </button>
           <button id="btn-queue-retry" class="btn-alert-primary">
             ⚡ Siapkan Download Ulang
@@ -167,15 +353,53 @@
         </div>
       </div>
 
-      <!-- Section: Prioritas Utama - Kecamatan Yang Kurang -->
+      <!-- Section: Prioritas Utama - Wilayah/Desa Yang Kurang -->
       <div id="section-top-missing" class="panel-section">
         <div class="panel-header">
           <div>
-            <h2 class="panel-title">🚨 Daftar Kecamatan yang Kurang (Perlu Download Ulang)</h2>
-            <p class="panel-desc">Kecamatan yang file tabelnya belum lengkap, diurutkan dari yang paling banyak kurang.</p>
+            <h2 class="panel-title" id="top-missing-title">🚨 Daftar Wilayah / Desa yang Kurang (Perlu Download Ulang)</h2>
+            <p class="panel-desc" id="top-missing-desc">Data yang file tabelnya belum lengkap, diurutkan dari yang paling banyak kurang.</p>
           </div>
-          <span class="badge-count-red" id="top-missing-badge">0 Kecamatan</span>
+          <span class="badge-count-red" id="top-missing-badge">0 Data</span>
         </div>
+
+        <!-- Panel Rincian Analisis Kekurangan File -->
+        <div id="missing-insight-card" class="missing-insight-card">
+          <div class="insight-header">
+            <span class="insight-icon">🔍</span>
+            <div class="insight-title-wrap">
+              <strong id="insight-title">Rincian Analisis Kekurangan File</strong>
+              <span id="insight-subtitle" class="insight-subtitle">Menjelaskan detail mengapa jumlah wilayah dan jumlah file yang kurang berbeda.</span>
+            </div>
+          </div>
+          
+          <div class="insight-grid">
+            <!-- Box 1: Distribusi Kekurangan per Wilayah -->
+            <div class="insight-box">
+              <div class="insight-box-title">📌 Distribusi Beban Kekurangan:</div>
+              <div id="insight-dist-content" class="insight-dist-content">
+                <!-- misal: 27 Kecamatan kurang 1 tabel, 2 Kecamatan kurang 2 tabel -->
+              </div>
+            </div>
+
+            <!-- Box 2: Tabel Mana Saja yang Kurang -->
+            <div class="insight-box">
+              <div class="insight-box-title">📊 Rincian File Kurang per Tabel:</div>
+              <div id="insight-tables-content" class="insight-chips-wrap">
+                <!-- misal: [Tabel 2: Kurang 28] [Tabel 3A: Kurang 3] -->
+              </div>
+            </div>
+
+            <!-- Box 3: Wilayah Terdampak per Kab/Kota -->
+            <div class="insight-box">
+              <div class="insight-box-title">📍 Persebaran per Kab/Kota:</div>
+              <div id="insight-kabs-content" class="insight-chips-wrap">
+                <!-- misal: [Aceh Timur: 3 kec (3 file)] -->
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="top-missing-grid" id="top-missing-grid">
           <!-- Populated by JS -->
         </div>
@@ -198,8 +422,8 @@
       <div class="panel-section">
         <div class="panel-header panel-header-controls">
           <div>
-            <h2 class="panel-title">📋 Matriks Kelengkapan Detail</h2>
-            <p class="panel-desc">Lihat status ketersediaan file untuk setiap kecamatan di seluruh tabel.</p>
+            <h2 class="panel-title" id="matrix-section-title">📋 Matriks Kelengkapan Detail</h2>
+            <p class="panel-desc" id="matrix-section-desc">Lihat status ketersediaan file untuk setiap entitas di seluruh tabel.</p>
           </div>
           <div class="view-controls">
             <!-- Filter Tabs -->
@@ -221,13 +445,17 @@
         <div class="filter-bar">
           <div class="search-box">
             <span class="search-icon">🔍</span>
-            <input type="text" id="input-search" placeholder="Cari kecamatan, kabupaten, atau kode..." autocomplete="off">
+            <input type="text" id="input-search" placeholder="Cari desa, kecamatan, kabupaten, atau kode..." autocomplete="off">
             <button id="btn-clear-search" class="btn-clear" style="display: none;">✕</button>
           </div>
 
           <div class="filter-dropdowns">
             <select id="select-filter-kab">
               <option value="">Semua Kabupaten</option>
+            </select>
+
+            <select id="select-filter-kec" style="display: none;">
+              <option value="">Semua Kecamatan</option>
             </select>
 
             <select id="select-filter-table">
@@ -268,12 +496,12 @@
       </div>
       <div class="modal-body">
         <p class="modal-desc">
-          Sistem akan memasukkan <strong id="modal-total-missing-files" class="text-danger">0</strong> file yang belum ada di disk dari <strong id="modal-total-missing-kecs">0</strong> kecamatan langsung ke antrean ekstensi dengan status <span class="badge-status-fail">🔴 GAGAL (Error)</span>.
+          Sistem akan memasukkan <strong id="modal-total-missing-files" class="text-danger">0</strong> file yang belum ada di disk dari <strong id="modal-total-missing-kecs">0</strong> entitas wilayah/desa langsung ke antrean ekstensi dengan status <span class="badge-status-fail">🔴 GAGAL (Error)</span>.
         </p>
 
         <div class="modal-info-box">
           <div class="info-row">
-            <span class="info-label">Kecamatan Terdampak:</span>
+            <span class="info-label">Wilayah/Desa Terdampak:</span>
             <span class="info-val" id="modal-missing-kecs-text">-</span>
           </div>
           <div class="info-row">
@@ -282,14 +510,27 @@
           </div>
           <div class="info-row">
             <span class="info-label">Mode Eksekusi:</span>
-            <span class="info-val">Hanya unduh file & kecamatan ini (tanpa menyentuh wilayah lain)</span>
+            <span class="info-val">Hanya unduh file yang kurang ini (tanpa menyentuh wilayah lain)</span>
           </div>
         </div>
 
         <div class="modal-options">
+          <div style="margin-bottom: 8px; background: #F8FAFC; border: 1px solid var(--card-border); border-radius: var(--radius-md); padding: 10px;">
+            <label for="modal-select-folder-mode" style="font-size: 12px; font-weight: 700; color: var(--text-main); display: flex; align-items: center; gap: 6px; margin-bottom: 4px;">
+              📁 Struktur Folder Hasil Unduhan Retry:
+            </label>
+            <select id="modal-select-folder-mode" class="custom-select" style="font-size: 12px; font-weight: 600; padding: 7px 10px;">
+              <option value="kab">📁 Buat Folder per Kab/Kota (misal: Aceh Selatan/...)</option>
+              <option value="tabel">📁 Buat Folder per Tabel (misal: Tabel11/...)</option>
+              <option value="tabel_kab">📁 Buat Folder Tabel + Kab/Kota (misal: Tabel11/Aceh Selatan/...)</option>
+              <option value="none">📁 Tanpa Folder (Semua file di root download)</option>
+            </select>
+            <small class="text-muted" style="display: block; margin-top: 3px; font-size: 11px;">File hasil unduhan retry akan otomatis ditaruh ke dalam subfolder sesuai opsi yang dipilih di atas.</small>
+          </div>
+
           <label class="modal-checkbox-row">
             <input type="checkbox" id="check-clean-old-queue" checked>
-            <span><strong>Bersihkan antrean unduhan lama</strong><br><small class="text-muted">Rekomendasi: hapus data lama agar hanya file yang kurang ini yang ada di antrean retry.</small></span>
+            <span><strong>Bersihkan antrean unduhan lama</strong><br><small class="text-muted" style="font-size: 11px;">Rekomendasi: hapus data lama agar hanya file yang kurang ini yang ada di antrean retry.</small></span>
           </label>
         </div>
 

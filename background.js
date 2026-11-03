@@ -101,7 +101,11 @@ function processNextBatch() {
                             submenu: data.submenu || '',
                             cancelled: false,
                             progressKey: data.progressKey,
-                            openDelay: data.openDelay
+                            openDelay: data.openDelay,
+                            folderMode: data.folderMode || data.downloadQueue?.[0]?.renameContext?.folderMode || '',
+                            tabelName: data.tabelName || data.downloadQueue?.[0]?.renameContext?.tabelName || '',
+                            kotaAsli: data.kotaAsli || data.selectedCities || '',
+                            isBatchKabupaten: data.isBatchKabupaten !== undefined ? data.isBatchKabupaten : true
                         },
                     });
                 } else {
@@ -486,19 +490,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // 9.5) Start Batch Automation: popup request buka banyak tab paralel staggered
     if (message.action === 'startBatchAutomation') {
       const { initialTabsCount } = message;
-      // Berikan respons segera agar kanal pesan ditutup dengan bersih tanpa mengganggu eksekusi latar belakang
       sendResponse({ ok: true });
 
       chrome.storage.local.get(['bkbMonitoringBatch'], (res) => {
         const batchMeta = res.bkbMonitoringBatch;
+        if (!batchMeta || !Array.isArray(batchMeta.plan)) return;
         const plan = batchMeta.plan;
-        // Gunakan Rantai Pembuatan Tab (Chained Tab Creation) agar stabil 100% tanpa terkena throttling browser atau suspend
-        const createTabChained = (index) => {
-          if (index >= initialTabsCount) return;
-          
-          const kab = plan[index];
+
+        const openTabForKab = (kab, index, callback = null) => {
           const url = `https://newsiga-siga.kemendukbangga.go.id/${batchMeta.targetRoute}`;
-          
           chrome.tabs.create({ url, active: false }, (tab) => {
             if (tab && tab.id) {
               chrome.storage.local.set({
@@ -516,19 +516,80 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                   lastUpdated: Date.now()
                 }
               }, () => {
-                // Lanjutkan rantai setelah data storage berhasil ditulis dengan jeda 1.5 detik
-                setTimeout(() => createTabChained(index + 1), 1500);
+                if (callback) callback(tab);
               });
             } else {
-              // Jika terjadi error pada pembuatan tab, tetap lanjutkan antrean
-              setTimeout(() => createTabChained(index + 1), 1500);
+              console.warn(`[Background] Gagal membuka tab untuk ${kab.kabName}`);
+              if (callback) callback(null);
             }
           });
         };
 
-        // Mulai rantai pembuatan dari indeks 0
+        // Rantai pembuatan tab dengan jeda 1.5 detik
+        const createTabChained = (index) => {
+          if (index >= initialTabsCount) {
+            // Setelah semua tab selesai dibuat, jalankan verifikasi 6 detik kemudian
+            setTimeout(verifyAllTabsCreated, 6000);
+            return;
+          }
+          const kab = plan[index];
+          openTabForKab(kab, index, () => {
+            setTimeout(() => createTabChained(index + 1), 1500);
+          });
+        };
+
+        // Verifikasi otomatis: jika ada kabupaten yang belum terbuka / terlewat, buka tabnya!
+        const verifyAllTabsCreated = () => {
+          chrome.storage.local.get(null, (all) => {
+            const activeKecKeys = Object.keys(all).filter(k => k.startsWith('bkbMonitoringKec_'));
+            const createdKabIds = new Set(activeKecKeys.map(k => all[k]?.kabId).filter(Boolean));
+            
+            plan.forEach((kab, idx) => {
+              if (idx < initialTabsCount && !createdKabIds.has(kab.kabId)) {
+                console.log(`[Background] 🔄 Auto-recover: Membuka tab yang terlewat: ${kab.kabName}`);
+                openTabForKab(kab, idx);
+              }
+            });
+          });
+        };
+
         createTabChained(0);
       });
+      return true;
+    }
+
+    // 9.6) Buka single kabupaten tab (dipanggil manual dari popup jika ada kota yang terlewat)
+    if (message.action === 'openSingleKabTab') {
+      const { kabId } = message;
+      chrome.storage.local.get(['bkbMonitoringBatch'], (res) => {
+        const batchMeta = res.bkbMonitoringBatch;
+        if (!batchMeta || !Array.isArray(batchMeta.plan)) return;
+        const index = batchMeta.plan.findIndex(p => p.kabId === kabId);
+        if (index === -1) return;
+        const kab = batchMeta.plan[index];
+        const url = `https://newsiga-siga.kemendukbangga.go.id/${batchMeta.targetRoute}`;
+
+        chrome.tabs.create({ url, active: false }, (tab) => {
+          if (tab && tab.id) {
+            chrome.storage.local.set({
+              [`bkbMonitoringKec_${tab.id}`]: {
+                mode: 'active',
+                kabId: kab.kabId,
+                kabName: kab.kabName,
+                targetRoute: batchMeta.targetRoute,
+                initialWaitMs: batchMeta.initialWaitMs,
+                loopWaitMs: batchMeta.loopWaitMs,
+                currentIndex: 0,
+                queue: kab.queue,
+                results: [],
+                planIndex: index,
+                lastUpdated: Date.now()
+              }
+            });
+          }
+        });
+      });
+      sendResponse({ ok: true });
       return true;
     }
 
@@ -677,6 +738,11 @@ chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
             if (context.menu === 'laporan' && context.submenu === 'elsimil' && context.sasaran) {
                 return context.sasaran;
             }
+            const sub = (context.submenu || '').toLowerCase();
+            // Normalisasi agar 'yan-kb' tidak mengandung strip '-' yang memecah token nama file menjadi 'yan' dan 'kb'
+            if (sub === 'yan-kb' || sub === 'yan' || sub === 'yankb' || sub === 'yan_kb') {
+                return 'yankb';
+            }
             return context.submenu;
         })();
 
@@ -692,12 +758,28 @@ chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
         const prefix = parts.join('-');
         
         let folderPath = '';
-        if (context.folderMode === 'tabel' && context.tabelName) {
-            folderPath = sanitize(context.tabelName) + '/';
+        const rawKota = context.kotaAsli || context.kab || '';
+        let formattedKota = rawKota ? rawKota.toLowerCase().replace(/\b\w/g, c => c.toUpperCase()) : '';
+
+        if (context.folderMode === 'tabel_kab') {
+            const fallbackTable = context.tabelName || (context.url ? context.url.split('/').pop() : '');
+            const tablePart = fallbackTable ? sanitize(fallbackTable) : '';
+            const kotaPart = formattedKota ? sanitize(formattedKota) : '';
+            if (tablePart && kotaPart) {
+                folderPath = `${tablePart}/${kotaPart}/`;
+            } else if (tablePart) {
+                folderPath = `${tablePart}/`;
+            } else if (kotaPart) {
+                folderPath = `${kotaPart}/`;
+            } else {
+                folderPath = '';
+            }
+        } else if (context.folderMode === 'tabel' && (context.tabelName || context.url)) {
+            const tablePart = context.tabelName ? sanitize(context.tabelName) : sanitize(context.url.split('/').pop());
+            folderPath = tablePart + '/';
         } else if (context.folderMode === 'none') {
             folderPath = '';
-        } else if ((context.folderMode === 'kab' || !context.folderMode) && context.isBatchKabupaten && context.kotaAsli) {
-            let formattedKota = context.kotaAsli.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+        } else if ((context.folderMode === 'kab' || !context.folderMode) && (context.isBatchKabupaten || context.folderMode === 'kab') && formattedKota) {
             folderPath = sanitize(formattedKota) + '/';
         }
         

@@ -388,6 +388,9 @@
     // Poll opsi dengan fuzzy match (tingkatkan maxTries menjadi 150 untuk antisipasi server SIGA yang lambat)
     const maxTries = 150;
     let opsi = null;
+    const cleanName = userValue.replace(/^\d+\s*[-–—]\s*/, '').trim(); // e.g. "kota sabang"
+    const coreName = cleanName.replace(/^(kabupaten|kab\.|kota)\s+/i, '').trim(); // e.g. "sabang"
+
     for (let tries = 0; tries < maxTries; tries++) {
       if (tries % 5 === 0) {
         chrome.runtime.sendMessage({ action: "wakeMeUp" }).catch(() => { });
@@ -395,11 +398,23 @@
       const allOptions = [...document.querySelectorAll('.css-yt9ioa-option, .css-1n7v3ny-option, .css-9gakcf-option, .ant-select-item, .ant-select-dropdown-menu-item, .react-select__option, [role="option"]')];
       opsi = allOptions.find(el => {
         const textOption = el.textContent.trim().replace(/\u2013|\u2014/g, '-').toLowerCase();
-        return (
-          textOption === userValue ||
-          textOption.includes(userValue) ||
-          userValue.split(' ').every(token => textOption.includes(token))
-        );
+        
+        // 1) Match persis string lengkap
+        if (textOption === userValue || textOption.includes(userValue) || userValue.split(' ').every(token => textOption.includes(token))) {
+          return true;
+        }
+
+        // 2) Match nama tanpa prefix kode angka (misal "kota sabang")
+        if (cleanName && (textOption === cleanName || textOption.includes(cleanName) || cleanName.split(' ').every(token => textOption.includes(token)))) {
+          return true;
+        }
+
+        // 3) Match nama inti wilayah (misal "sabang")
+        if (coreName && coreName.length >= 3 && (textOption === coreName || textOption.includes(coreName))) {
+          return true;
+        }
+
+        return false;
       });
       if (opsi) break;
 
@@ -501,13 +516,90 @@
     return false;
   }
 
-  async function waitForKecamatanDataReady(timeout = 20000) {
+  function isSameAsKabupaten(kecValues, kabValues) {
+    if (!kabValues || !kecValues) return false;
+    if (typeof kabValues.total !== 'number' || kabValues.total <= 0) return false;
+    if (typeof kecValues.total !== 'number') return false;
+
+    // Jika total kecamatan sama persis dengan total kabupaten
+    return kecValues.total === kabValues.total;
+  }
+
+  // Validasi ketat: data dilarang sama dengan Provinsi DAN dilarang sama dengan Kabupaten
+  function isInvalidOrSame(values, kabValues, provTotal) {
+    if (!values || typeof values.total !== 'number') {
+      return { invalid: true, reason: 'Data belum terbaca (N/A)' };
+    }
+    // Jika angka sama dengan grand total Provinsi (e.g. 4143)
+    if (provTotal !== null && typeof provTotal === 'number' && provTotal > 0 && values.total === provTotal) {
+      return { invalid: true, reason: `Angka masih sama dengan Total Provinsi (${provTotal})` };
+    }
+    // Jika angka sama dengan baseline Kabupaten
+    if (kabValues && typeof kabValues.total === 'number' && kabValues.total > 0 && values.total === kabValues.total) {
+      return { invalid: true, reason: `Angka masih sama dengan Total Kabupaten (${kabValues.total})` };
+    }
+    return { invalid: false };
+  }
+
+  // Broadcast angka provinsi ke storage bersama agar semua 23 tab segera mengetahuinya
+  async function broadcastProvTotal(provTotal) {
+    if (!provTotal || typeof provTotal !== 'number' || provTotal <= 0) return;
+    try {
+      const all = await chrome.storage.local.get(['bkbMonitoringBatch', 'bkbMonitoring']);
+      let updated = false;
+      const updates = {};
+      if (all.bkbMonitoringBatch && all.bkbMonitoringBatch.provTotal !== provTotal) {
+        updates.bkbMonitoringBatch = { ...all.bkbMonitoringBatch, provTotal };
+        updated = true;
+      }
+      if (all.bkbMonitoring && all.bkbMonitoring.provTotal !== provTotal) {
+        updates.bkbMonitoring = { ...all.bkbMonitoring, provTotal };
+        updated = true;
+      }
+      if (updated) {
+        await chrome.storage.local.set(updates);
+        console.log(`[BKB] 📢 Angka patokan Provinsi (${provTotal}) berhasil disinkronkan ke storage bersama!`);
+      }
+    } catch (e) { }
+  }
+
+  // Menunggu initial wait dan memastikan angka Provinsi benar-benar ada di layar DOM sebelum lanjut
+  async function waitForInitialProvData(initialWaitMs = 25000, knownProvTotal = null) {
+    console.log(`[BKB] ⏳ Menunggu Initial wait (${initialWaitMs / 1000}s) untuk inisialisasi halaman...`);
+    await wait(initialWaitMs);
+
+    if (knownProvTotal !== null && typeof knownProvTotal === 'number' && knownProvTotal > 0) {
+      console.log(`[BKB] 📌 Menggunakan angka Provinsi yang sudah diketahui dari cache batch: Total=${knownProvTotal}`);
+      return knownProvTotal;
+    }
+
+    // Tunggu sampai spinner hilang dan ada angka valid > 0 di layar (max 45 detik)
+    const start = Date.now();
+    while (Date.now() - start < 45000) {
+      const loading = document.querySelector('.ant-spin, .spinner, [role="progressbar"], .loading, .loader');
+      if (!loading) {
+        const val = await extractTotalUpdateBelum();
+        if (typeof val.total === 'number' && val.total > 0) {
+          console.log(`[BKB] 📌 Angka awal Provinsi terdeteksi di DOM: Total=${val.total}`);
+          return val.total;
+        }
+      }
+      await wait(500);
+    }
+
+    const fallbackVal = await extractTotalUpdateBelum();
+    const result = (fallbackVal && typeof fallbackVal.total === 'number' && fallbackVal.total > 0) ? fallbackVal.total : null;
+    console.log(`[BKB] Patokan angka awal Provinsi: Total=${result}`);
+    return result;
+  }
+
+  async function waitForKecamatanDataReady(timeout = 20000, kabValues = null, provTotal = null) {
     const start = Date.now();
     // Beri jeda kecil agar modal SweetAlert atau spinner loading sempat terpicu muncul di DOM
     await wait(400);
 
     while (Date.now() - start < timeout) {
-      // 1) Cek modal "Data tidak ditemukan"
+      // 1) Cek modal "Data tidak ditemukan" (SweetAlert)
       const swalText = getSweetAlertModalText();
       if (/tidak ditemukan|tidak\s*ada|kosong/i.test(swalText)) {
         console.log('[BKB] Terdeteksi SweetAlert: Data tidak ditemukan.');
@@ -516,22 +608,36 @@
         return { success: false, reason: 'nodata' };
       }
 
-      // 2) Cek spinner loading
+      // 2) Cek empty placeholder di tabel (Ant Design / Bootstrap)
+      const emptyEl = document.querySelector('.ant-empty, .ant-table-placeholder, .dataTables_empty');
+      if (emptyEl && /tidak\s*ada\s*data|no\s*data|kosong|tidak\s*ditemukan/i.test(emptyEl.innerText || '')) {
+        console.log('[BKB] Terdeteksi tabel kosong (empty placeholder).');
+        return { success: false, reason: 'nodata' };
+      }
+
+      // 3) Cek spinner loading
       const loading = document.querySelector('.ant-spin, .spinner, [role="progressbar"], .loading, .loader');
 
       if (!loading) {
-        // Cek baris tabel atau data angka
+        // Cek baris tabel riil (kecualikan placeholder) atau data angka
         const bodyText = document.body ? document.body.innerText : '';
-        const hasRows = document.querySelectorAll('table tbody tr').length > 0;
+        const hasRows = document.querySelectorAll('table tbody tr:not(.ant-table-placeholder)').length > 0;
         const hasNumeric = /total\s*[:\-]?\s*[\d\.,]+/i.test(bodyText);
         if (hasRows || hasNumeric) {
+          const current = await extractTotalUpdateBelum();
+          const check = isInvalidOrSame(current, kabValues, provTotal);
+          if (check.invalid) {
+            // Angka masih angka kabupaten atau provinsi, berarti request kecamatan belum selesai di-render
+            await wait(300);
+            continue;
+          }
           return { success: true };
         }
       }
       await wait(250);
     }
 
-    // Jika timeout tapi tidak ada modal nodata, anggap success dan coba baca tabel
+    // Jika timeout tapi tidak ada modal nodata, outer loop akan validasi ulang dengan isInvalidOrSame
     return { success: true };
   }
 
@@ -581,52 +687,165 @@
 
     // ── MODE KECAMATAN: pilih Kab/Kota 1x, lalu loop dropdown Kecamatan ──
     if (isKecMode) {
-      // Pilih kabupaten hanya sekali di awal (atau jika belum dipilih)
       const firstEntry = monitorState.queue[0];
-      if (firstEntry && firstEntry.kabName) {
-        console.log(`[BKB-Kec] Memilih Kab/Kota: ${firstEntry.kabName}`);
-        const kotaDropdown = await waitForDropdown('Kab/Kota', 2);
-        if (kotaDropdown) {
-          await bukaDanPilihPadaDropdown(kotaDropdown, firstEntry.kabName);
-          await wait(400);
-          if (cariButton) cariButton.click();
-          await waitForBkbDataReady(loopWaitMs);
-          await wait(300);
-        } else {
-          console.warn('[BKB-Kec] Dropdown Kab/Kota tidak ditemukan!');
+
+      // 0) Cek apakah angka patokan provinsi sudah ada di storage
+      const allStorage = await chrome.storage.local.get(['bkbMonitoring', 'bkbMonitoringBatch']);
+      let provTotal = (allStorage.bkbMonitoring && typeof allStorage.bkbMonitoring.provTotal === 'number')
+        ? allStorage.bkbMonitoring.provTotal
+        : ((allStorage.bkbMonitoringBatch && typeof allStorage.bkbMonitoringBatch.provTotal === 'number')
+          ? allStorage.bkbMonitoringBatch.provTotal
+          : null);
+
+      // 1) Tunggu Initial wait dan pastikan provTotal tercatat
+      if (!provTotal) {
+        provTotal = await waitForInitialProvData(initialWaitMs, null);
+        if (provTotal) {
+          await broadcastProvTotal(provTotal);
         }
+      } else {
+        console.log(`[BKB-Kec] Cache Provinsi Total = ${provTotal}. Menunggu initial wait (${initialWaitMs / 1000}s)...`);
+        await wait(initialWaitMs);
+        const startInitialSpinner = Date.now();
+        while (Date.now() - startInitialSpinner < 15000) {
+          const loading = document.querySelector('.ant-spin, .spinner, [role="progressbar"], .loading, .loader');
+          if (!loading) break;
+          await wait(500);
+        }
+        await wait(500);
+      }
+      console.log(`[BKB-Kec] Patokan angka awal (Provinsi) tercatat: Total=${provTotal}`);
+
+      // 2) Pilih kabupaten dengan RETRY & VERIFIKASI KUAT
+      // Syarat mutlak: angka kabupaten TIDAK BOLEH SAMA dengan provTotal!
+      // 2) Pilih kabupaten pada dropdown agar dropdown Kecamatan terisi
+      let kabValues = null;
+      if (firstEntry && firstEntry.kabName) {
+        console.log(`[BKB-Kec] [${firstEntry.kabName}] Memilih Kab/Kota di dropdown...`);
+        let selectedKab = false;
+        for (let kabTry = 1; kabTry <= 3 && !selectedKab; kabTry++) {
+          const kotaDropdown = await waitForDropdown('Kab/Kota', 2, 15000);
+          if (kotaDropdown) {
+            selectedKab = await bukaDanPilihPadaDropdown(kotaDropdown, firstEntry.kabName);
+            console.log(`[BKB-Kec] Pilih Kab/Kota '${firstEntry.kabName}' (Percobaan ${kabTry}): ${selectedKab}`);
+          }
+          if (!selectedKab) {
+            console.warn(`[BKB-Kec] ⚠️ Gagal memilih Kab/Kota '${firstEntry.kabName}', coba lagi...`);
+            await wait(1500);
+          }
+        }
+
+        if (selectedKab) {
+          await wait(600);
+          const btnCari = (await waitForButtonByText('Cari', 3000)) || cariButton;
+          if (btnCari) {
+            btnCari.click();
+            console.log(`[BKB-Kec] Tombol Cari diklik untuk ${firstEntry.kabName}. Menyiapkan kecamatan...`);
+          }
+
+          // Cek cepat apakah angka summary kabupaten ter-update (max 4s, non-blocking)
+          const checkStart = Date.now();
+          while (Date.now() - checkStart < 4000) {
+            const swalTextKab = getSweetAlertModalText();
+            if (/tidak ditemukan|tidak\s*ada|kosong/i.test(swalTextKab)) {
+              dismissSweetAlertModal();
+              kabValues = { total: 0, update: 0, belum: 0 };
+              break;
+            }
+            const current = await extractTotalUpdateBelum();
+            if (typeof current.total === 'number' && (provTotal === null || current.total !== provTotal)) {
+              kabValues = current;
+              console.log(`[BKB-Kec] 📌 Angka Kabupaten (${firstEntry?.kabName}) berhasil tercatat:`, kabValues);
+              break;
+            }
+            await wait(400);
+          }
+        } else {
+          console.error(`[BKB-Kec] ❌ Gagal memilih Kab/Kota '${firstEntry.kabName}' setelah 3 percobaan!`);
+        }
+      }
+
+      if (!kabValues || (provTotal !== null && kabValues.total === provTotal)) {
+        kabValues = null;
       }
 
       for (; currentIndex < monitorState.queue.length; currentIndex++) {
         const kecEntry = monitorState.queue[currentIndex];
         if (!kecEntry || !kecEntry.name) continue;
 
-        console.log(`[BKB-Kec] Processing kecamatan ${currentIndex + 1}/${monitorState.queue.length}: ${kecEntry.name}`);
+        const maxRetries = 5;
+        let attempt = 0;
+        let kecValues = null;
+        let kecSuccess = false;
 
-        // Pilih dropdown Kecamatan
-        const kecDropdown = await waitForDropdown('Kecamatan', 3);
-        if (!kecDropdown) {
-          console.warn(`[BKB-Kec] Dropdown Kecamatan tidak ditemukan untuk ${kecEntry.name}`);
-          results.push({ kota: kecEntry.name, total: 'N/A', update: 'N/A', belum: 'N/A' });
-        } else {
+        while (attempt < maxRetries && !kecSuccess) {
+          attempt++;
+          console.log(`[BKB-Kec] Processing kecamatan ${currentIndex + 1}/${monitorState.queue.length}: ${kecEntry.name} (Percobaan ${attempt}/${maxRetries})`);
+
+          const kecDropdown = await waitForDropdown('Kecamatan', 3, 10000);
+          if (!kecDropdown) {
+            console.warn(`[BKB-Kec] Dropdown Kecamatan tidak ditemukan untuk ${kecEntry.name}`);
+            if (attempt >= maxRetries) {
+              kecValues = { total: 'N/A', update: 'N/A', belum: 'N/A' };
+              break;
+            }
+            await wait(1000);
+            continue;
+          }
+
           const selected = await bukaDanPilihPadaDropdown(kecDropdown, kecEntry.name);
           if (!selected) {
-            console.warn(`[BKB-Kec] Gagal memilih kecamatan ${kecEntry.name}, lanjut ke berikutnya.`);
-            results.push({ kota: kecEntry.name, total: 'N/A', update: 'N/A', belum: 'N/A' });
+            console.warn(`[BKB-Kec] Gagal memilih kecamatan ${kecEntry.name} (Percobaan ${attempt})`);
+            if (attempt >= maxRetries) {
+              kecValues = { total: 'N/A', update: 'N/A', belum: 'N/A' };
+              break;
+            }
+            await wait(1000);
+            continue;
+          }
+
+          await wait(300);
+          const btnCari = (await waitForButtonByText('Cari', 3000)) || cariButton;
+          if (btnCari) btnCari.click();
+
+          const readyState = await waitForKecamatanDataReady(loopWaitMs, kabValues, provTotal);
+          await wait(300);
+
+          if (readyState && readyState.success === false && readyState.reason === 'nodata') {
+            console.log(`[BKB-Kec] Kecamatan ${kecEntry.name} terdeteksi kosong (tidak ada data).`);
+            kecValues = { total: 0, update: 0, belum: 0 };
+            kecSuccess = true;
           } else {
-            await wait(250);
-            if (cariButton) cariButton.click();
-            const readyState = await waitForKecamatanDataReady(loopWaitMs);
-            await wait(200);
-            if (readyState && readyState.success === false && readyState.reason === 'nodata') {
-              console.log(`[BKB-Kec] Kecamatan ${kecEntry.name} terdeteksi kosong (tidak ada data).`);
-              results.push({ kota: kecEntry.name, total: 0, update: 0, belum: 0 });
+            const values = await extractTotalUpdateBelum();
+            console.log(`[BKB-Kec] Data ${kecEntry.name} terbaca:`, values);
+
+            // VALIDASI KETAT: Dilarang sama dengan Total Provinsi DAN dilarang sama dengan Total Kabupaten
+            const check = isInvalidOrSame(values, kabValues, provTotal);
+
+            if (check.invalid) {
+              console.warn(`[BKB-Kec] ⚠️ Data kecamatan ${kecEntry.name} TIDAK VALID (${check.reason}). Terbaca: Total=${values.total}. Ulangi kecamatan ini! (Percobaan ${attempt}/${maxRetries})`);
+              if (attempt < maxRetries) {
+                await wait(2000);
+                continue;
+              } else {
+                console.warn(`[BKB-Kec] ⚠️ Sudah mencapai batas pengulangan (${maxRetries}x) untuk ${kecEntry.name}.`);
+                // JANGAN PERNAH MENYIMPAN NILAI PROVINSI ATAU KABUPATEN KE DALAM HASIL KECAMATAN!
+                kecValues = { total: 'N/A', update: 'N/A', belum: 'N/A' };
+                kecSuccess = true;
+              }
             } else {
-              const values = await extractTotalUpdateBelum();
-              results.push({ kota: kecEntry.name, ...values });
+              console.log(`[BKB-Kec] ✅ Data kecamatan ${kecEntry.name} VALID (Total: ${values.total} vs Kab: ${kabValues?.total} vs Prov: ${provTotal})`);
+              kecValues = values;
+              kecSuccess = true;
             }
           }
         }
+
+        if (!kecValues) {
+          kecValues = { total: 'N/A', update: 'N/A', belum: 'N/A' };
+        }
+
+        results.push({ kota: kecEntry.name, ...kecValues });
 
         await chrome.storage.local.set({
           bkbMonitoring: {
@@ -713,40 +932,94 @@
 
     console.log(`[BKB-Batch] Mulai ${kecState.kabName}: ${kecState.queue.length} kecamatan, initialWait=${initialWaitMs}ms`);
 
-    // Tunggu halaman load
-    const pageReady = await waitForBkbDataReady(initialWaitMs);
-    console.log(`[BKB-Batch] Page ready: ${pageReady}, URL: ${location.hash}`);
+    // 0) Cek apakah angka patokan provinsi sudah ada di cache bkbMonitoringBatch
+    const allStorage = await chrome.storage.local.get(['bkbMonitoringBatch']);
+    let provTotal = (allStorage.bkbMonitoringBatch && typeof allStorage.bkbMonitoringBatch.provTotal === 'number')
+      ? allStorage.bkbMonitoringBatch.provTotal
+      : null;
 
-    // Debug: lihat berapa banyak dropdown di halaman
-    const allDropdowns = document.querySelectorAll('div[role="combobox"], .css-yk16xz-control, .ant-select-selector, .react-select__control');
-    console.log(`[BKB-Batch] Dropdown count di halaman: ${allDropdowns.length}`);
-    allDropdowns.forEach((d, i) => {
-      const label = d.closest('.form-group, .ant-form-item, .row')?.querySelector('label');
-      console.log(`  [${i}] label="${label?.textContent?.trim()}" class="${d.className.slice(0, 40)}"`);
-    });
+    // 1) TUNGGU INITIAL WAIT (detik) dan pastikan provTotal tercatat
+    if (!provTotal) {
+      provTotal = await waitForInitialProvData(initialWaitMs, null);
+      if (provTotal) {
+        await broadcastProvTotal(provTotal);
+      }
+    } else {
+      console.log(`[BKB-Batch] [${kecState.kabName}] Cache Provinsi Total = ${provTotal}. Menunggu initial wait (${initialWaitMs / 1000}s)...`);
+      await wait(initialWaitMs);
+      const startInitialSpinner = Date.now();
+      while (Date.now() - startInitialSpinner < 15000) {
+        const loading = document.querySelector('.ant-spin, .spinner, [role="progressbar"], .loading, .loader');
+        if (!loading) break;
+        await wait(500);
+      }
+      await wait(500);
+    }
+    console.log(`[BKB-Batch] [${kecState.kabName}] Patokan angka awal (Provinsi) tercatat: Total=${provTotal}`);
 
-    const cariButton = await waitForButtonByText('Cari', 10000);
+    // Tunggu tombol Cari & dropdown Kab/Kota muncul
+    const cariButton = await waitForButtonByText('Cari', 20000);
     console.log(`[BKB-Batch] Tombol Cari: ${!!cariButton}`);
 
-    // Pilih Kab/Kota 1x di awal
+    // 2) Pilih Kab/Kota pada dropdown agar dropdown Kecamatan terisi untuk kabupaten ini
+    let kabValues = null;
     if (kecState.kabName) {
-      const kotaDropdown = await waitForDropdown('Kab/Kota', 2);
-      console.log(`[BKB-Batch] Dropdown Kab/Kota: ${!!kotaDropdown}`);
-      if (kotaDropdown) {
-        const selectedKab = await bukaDanPilihPadaDropdown(kotaDropdown, kecState.kabName);
-        console.log(`[BKB-Batch] Pilih Kab/Kota '${kecState.kabName}': ${selectedKab}`);
-        await wait(400);
-        if (cariButton) cariButton.click();
-        await waitForBkbDataReady(loopWaitMs);
-        await wait(300);
+      console.log(`[BKB-Batch] [${kecState.kabName}] Memilih Kab/Kota di dropdown...`);
+      let selectedKab = false;
+      for (let kabTry = 1; kabTry <= 3 && !selectedKab; kabTry++) {
+        const kotaDropdown = await waitForDropdown('Kab/Kota', 2, 15000);
+        if (kotaDropdown) {
+          selectedKab = await bukaDanPilihPadaDropdown(kotaDropdown, kecState.kabName);
+          console.log(`[BKB-Batch] Pilih Kab/Kota '${kecState.kabName}' (Percobaan ${kabTry}): ${selectedKab}`);
+        }
+        if (!selectedKab) {
+          console.warn(`[BKB-Batch] ⚠️ Gagal memilih Kab/Kota '${kecState.kabName}', coba lagi...`);
+          await wait(1500);
+        }
+      }
 
-        // Setelah pilih kab, cek apakah dropdown Kecamatan muncul
-        const allDropdownsAfter = document.querySelectorAll('div[role="combobox"], .css-yk16xz-control, .ant-select-selector, .react-select__control');
-        console.log(`[BKB-Batch] Dropdown count setelah pilih Kab/Kota: ${allDropdownsAfter.length}`);
+      if (selectedKab) {
+        await wait(600);
+        const btnCari = (await waitForButtonByText('Cari', 3000)) || cariButton;
+        if (btnCari) {
+          btnCari.click();
+          console.log(`[BKB-Batch] Tombol Cari diklik untuk kabupaten ${kecState.kabName}. Menyiapkan kecamatan...`);
+        }
+
+        // Cek cepat apakah angka summary kabupaten ter-update (max 4s, non-blocking)
+        const checkStart = Date.now();
+        while (Date.now() - checkStart < 4000) {
+          const swalTextKab = getSweetAlertModalText();
+          if (/tidak ditemukan|tidak\s*ada|kosong/i.test(swalTextKab)) {
+            dismissSweetAlertModal();
+            kabValues = { total: 0, update: 0, belum: 0 };
+            break;
+          }
+          const current = await extractTotalUpdateBelum();
+          if (typeof current.total === 'number' && (provTotal === null || current.total !== provTotal)) {
+            kabValues = current;
+            console.log(`[BKB-Batch] 📌 Angka Kabupaten (${kecState.kabName}) berhasil tercatat:`, kabValues);
+            break;
+          }
+          await wait(400);
+        }
       } else {
-        console.warn(`[BKB-Batch] Dropdown Kab/Kota tidak ditemukan untuk ${kecState.kabName}`);
+        console.error(`[BKB-Batch] ❌ Gagal memilih Kab/Kota '${kecState.kabName}' setelah 3 percobaan!`);
       }
     }
+
+    if (!kabValues || (provTotal !== null && kabValues.total === provTotal)) {
+      kabValues = null;
+    }
+
+    // Simpan kabValues ke storage tab
+    await chrome.storage.local.set({
+      [storageKey]: {
+        ...kecState,
+        kabValues,
+        lastUpdated: Date.now()
+      }
+    });
 
     // Cek apakah dropdown Kecamatan ada di halaman ini (Beri toleransi waktu lebih lama karena 23 tab berjalan paralel)
     const kecDropdownTest = await waitForDropdown('Kecamatan', 3, 20000);
@@ -754,61 +1027,99 @@
 
     if (!kecDropdownTest) {
       console.warn(`[BKB-Batch] Halaman ini tidak punya dropdown Kecamatan! Ambil data level Kab/Kota saja.`);
-      // Ambil data yang sudah ada (level Kab/Kota) sebagai satu baris
-      const swalText = getSweetAlertModalText();
-      let values;
-      if (/tidak ditemukan|tidak\s*ada|kosong/i.test(swalText)) {
-        console.log('[BKB-Batch] Terdeteksi SweetAlert pada level Kab/Kota: Data tidak ditemukan.');
-        dismissSweetAlertModal();
-        values = { total: 0, update: 0, belum: 0 };
-      } else {
-        values = await extractTotalUpdateBelum();
-      }
-      console.log(`[BKB-Batch] Data Kab/Kota:`, values);
-      results.push({ kota: kecState.kabName + ' (Level Kab)', ...values });
+      console.log(`[BKB-Batch] Data Kab/Kota:`, kabValues);
+      results.push({ kota: kecState.kabName + ' (Level Kab)', ...kabValues });
       await chrome.storage.local.set({
-        [storageKey]: { ...kecState, mode: 'done', currentIndex: kecState.queue.length, results, lastUpdated: Date.now() }
+        [storageKey]: { ...kecState, kabValues, mode: 'done', currentIndex: kecState.queue.length, results, lastUpdated: Date.now() }
       });
       console.log(`[BKB-Batch] Selesai (tanpa kecamatan) ${kecState.kabName}`);
       return;
     }
 
-    // Loop setiap kecamatan
+    // 3) Loop setiap kecamatan dengan validasi & pengulangan ketat
     for (; currentIndex < kecState.queue.length; currentIndex++) {
       const kecEntry = kecState.queue[currentIndex];
       if (!kecEntry || !kecEntry.name) continue;
 
-      console.log(`[BKB-Batch] ${kecState.kabName} → kec ${currentIndex + 1}/${kecState.queue.length}: ${kecEntry.name}`);
+      const maxRetries = 5;
+      let attempt = 0;
+      let kecValues = null;
+      let kecSuccess = false;
 
-      const kecDropdown = await waitForDropdown('Kecamatan', 3);
-      if (!kecDropdown) {
-        console.warn(`[BKB-Batch] Dropdown Kecamatan tidak ditemukan: ${kecEntry.name}`);
-        results.push({ kota: kecEntry.name, total: 'N/A', update: 'N/A', belum: 'N/A' });
-      } else {
+      while (attempt < maxRetries && !kecSuccess) {
+        attempt++;
+        console.log(`[BKB-Batch] ${kecState.kabName} → kec ${currentIndex + 1}/${kecState.queue.length}: ${kecEntry.name} (Percobaan ${attempt}/${maxRetries})`);
+
+        const kecDropdown = await waitForDropdown('Kecamatan', 3, 10000);
+        if (!kecDropdown) {
+          console.warn(`[BKB-Batch] Dropdown Kecamatan tidak ditemukan: ${kecEntry.name} (Percobaan ${attempt})`);
+          if (attempt >= maxRetries) {
+            kecValues = { total: 'N/A', update: 'N/A', belum: 'N/A' };
+            break;
+          }
+          await wait(1000);
+          continue;
+        }
+
         const selected = await bukaDanPilihPadaDropdown(kecDropdown, kecEntry.name);
         if (!selected) {
-          console.warn(`[BKB-Batch] Gagal pilih ${kecEntry.name}`);
-          results.push({ kota: kecEntry.name, total: 'N/A', update: 'N/A', belum: 'N/A' });
+          console.warn(`[BKB-Batch] Gagal pilih kecamatan ${kecEntry.name} (Percobaan ${attempt})`);
+          if (attempt >= maxRetries) {
+            kecValues = { total: 'N/A', update: 'N/A', belum: 'N/A' };
+            break;
+          }
+          await wait(1000);
+          continue;
+        }
+
+        await wait(300);
+        const btnCari = (await waitForButtonByText('Cari', 3000)) || cariButton;
+        if (btnCari) btnCari.click();
+
+        const readyState = await waitForKecamatanDataReady(loopWaitMs, kabValues, provTotal);
+        await wait(300);
+
+        if (readyState && readyState.success === false && readyState.reason === 'nodata') {
+          console.log(`[BKB-Batch] Kecamatan ${kecEntry.name} terdeteksi kosong (SweetAlert: tidak ada data).`);
+          kecValues = { total: 0, update: 0, belum: 0 };
+          kecSuccess = true;
         } else {
-          await wait(250);
-          if (cariButton) cariButton.click();
-          const readyState = await waitForKecamatanDataReady(loopWaitMs);
-          await wait(200);
-          if (readyState && readyState.success === false && readyState.reason === 'nodata') {
-            console.log(`[BKB-Batch] Kecamatan ${kecEntry.name} terdeteksi kosong (tidak ada data).`);
-            results.push({ kota: kecEntry.name, total: 0, update: 0, belum: 0 });
+          const values = await extractTotalUpdateBelum();
+          console.log(`[BKB-Batch] Data ${kecEntry.name} terbaca:`, values);
+
+          // VALIDASI KETAT: Dilarang sama dengan Total Provinsi DAN dilarang sama dengan Total Kabupaten
+          const check = isInvalidOrSame(values, kabValues, provTotal);
+
+          if (check.invalid) {
+            console.warn(`[BKB-Batch] ⚠️ Data kecamatan ${kecEntry.name} TIDAK VALID (${check.reason}). Terbaca: Total=${values.total}. Ulangi kecamatan ini! (Percobaan ${attempt}/${maxRetries})`);
+            if (attempt < maxRetries) {
+              await wait(2000);
+              continue; // Ulangi kecamatan ini!
+            } else {
+              console.warn(`[BKB-Batch] ⚠️ Sudah mencapai batas pengulangan (${maxRetries}x) untuk ${kecEntry.name}.`);
+              // JANGAN PERNAH MENYIMPAN NILAI PROVINSI ATAU KABUPATEN KE DALAM HASIL KECAMATAN!
+              kecValues = { total: 'N/A', update: 'N/A', belum: 'N/A' };
+              kecSuccess = true;
+            }
           } else {
-            const values = await extractTotalUpdateBelum();
-            console.log(`[BKB-Batch] Data ${kecEntry.name}:`, values);
-            results.push({ kota: kecEntry.name, ...values });
+            console.log(`[BKB-Batch] ✅ Data kecamatan ${kecEntry.name} VALID (Total: ${values.total} vs Kab: ${kabValues?.total} vs Prov: ${provTotal})`);
+            kecValues = values;
+            kecSuccess = true;
           }
         }
       }
+
+      if (!kecValues) {
+        kecValues = { total: 'N/A', update: 'N/A', belum: 'N/A' };
+      }
+
+      results.push({ kota: kecEntry.name, ...kecValues });
 
       // Tulis progress ke storage key per-tab
       await chrome.storage.local.set({
         [storageKey]: {
           ...kecState,
+          kabValues,
           mode: 'active',
           currentIndex: currentIndex + 1,
           results,
@@ -1016,24 +1327,27 @@
 
   if (!kecBatchState && !isAutoTab) {
     // FALLBACK: Cek global bkbMonitoringBatch jika key tab-specific tidak ketemu (e.g. karena tab ID mismatch)
-    const batchData = await new Promise(r =>
-      chrome.storage.local.get(['bkbMonitoringBatch'], res => r(res.bkbMonitoringBatch || null))
-    );
+    const all = await new Promise(r => chrome.storage.local.get(null, r));
+    const batchData = all.bkbMonitoringBatch || null;
     if (batchData && batchData.plan) {
-      const activeItem = batchData.plan.find(p => p.status === 'active') || batchData.plan[batchData.currentKabIndex];
-      if (activeItem && activeItem.status !== 'done') {
-        console.log(`[BKB-Batch-Fallback] Menggunakan data dari bkbMonitoringBatch untuk kab: ${activeItem.kabName}`);
+      const activeKecKeys = Object.keys(all).filter(k => k.startsWith('bkbMonitoringKec_'));
+      const takenKabIds = new Set(activeKecKeys.map(k => all[k]?.kabId).filter(Boolean));
+      // Cari kabupaten yang BELUM diambil oleh tab manapun dan belum selesai
+      const unassignedItem = batchData.plan.find(p => !takenKabIds.has(p.kabId) && p.status !== 'done');
+
+      if (unassignedItem) {
+        console.log(`[BKB-Batch-Fallback] Menggunakan data dari bkbMonitoringBatch untuk kab yang belum diambil: ${unassignedItem.kabName}`);
         kecBatchState = {
           mode: 'active',
-          kabId: activeItem.kabId,
-          kabName: activeItem.kabName,
+          kabId: unassignedItem.kabId,
+          kabName: unassignedItem.kabName,
           targetRoute: batchData.targetRoute,
           initialWaitMs: batchData.initialWaitMs,
           loopWaitMs: batchData.loopWaitMs,
-          currentIndex: activeItem.currentIndex || 0,
-          queue: activeItem.queue,
-          results: activeItem.results || [],
-          planIndex: activeItem.planIndex,
+          currentIndex: unassignedItem.currentIndex || 0,
+          queue: unassignedItem.queue,
+          results: unassignedItem.results || [],
+          planIndex: unassignedItem.planIndex,
           lastUpdated: Date.now()
         };
         // Tulis key tab-specific agar tersinkronisasi

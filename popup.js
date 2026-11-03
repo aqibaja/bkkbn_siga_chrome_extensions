@@ -1126,13 +1126,17 @@ async function handleVerifyDownloads() {
       if (!dl.filename) continue;
       // Normalkan path separator
       const fp = dl.filename.replace(/\\/g, '/');
-      // Ambil komponen folder terakhir sebelum nama file
+      // Ambil komponen folder sebelum nama file (mendukung 1 level maupun bertingkat Tabel/Kab)
       const parts = fp.split('/');
       if (parts.length < 2) continue;
-      const folderName = parts[parts.length - 2]; // folder langsung di atas file
-      const folderKey = folderName.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (!fileCountByFolder[folderKey]) fileCountByFolder[folderKey] = 0;
-      fileCountByFolder[folderKey]++;
+      for (let i = 0; i < parts.length - 1; i++) {
+        const folderName = parts[i];
+        const folderKey = folderName.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (folderKey) {
+          if (!fileCountByFolder[folderKey]) fileCountByFolder[folderKey] = 0;
+          fileCountByFolder[folderKey]++;
+        }
+      }
     }
 
     console.log('[Verifikasi] fileCountByFolder:', fileCountByFolder);
@@ -1472,7 +1476,6 @@ function renderBkbMonitoringResults(results) {
 
 function setupBkbMonitoring() {
   const startBtn = document.getElementById('start-monitoring-k0');
-  const resetBtn = document.getElementById('reset-monitoring-k0');
   const kabGroup = document.getElementById('monitoring-kab-group');
   const kabSelect = document.getElementById('monitoring-kab');
   const kecInfo = document.getElementById('monitoring-kec-info');
@@ -1540,10 +1543,19 @@ function setupBkbMonitoring() {
       const statusIcon = status === 'done' ? '✅' : status === 'active' ? '⏳' : '⏸';
       const barFill = status === 'done' ? '#18af34' : status === 'active' ? '#484dde' : '#ccc';
       const activeAttr = status === 'active' ? 'id="batch-progress-active"' : '';
+      const isProv = batchData && batchData.provTotal && p.kabValues && p.kabValues.total === batchData.provTotal;
+      const kabBadge = (p.kabValues && typeof p.kabValues.total === 'number')
+        ? (isProv
+            ? ` <span style="color:#d9534f;font-size:10px;font-weight:bold;" title="Masih sama dengan Total Provinsi (${batchData.provTotal}), sedang dimuat ulang...">⚠️ (Kab: ${p.kabValues.total})</span>`
+            : ` <span style="color:#666;font-size:10px;font-weight:normal;" title="Angka Kabupaten tercatat: Total=${p.kabValues.total}, Update=${p.kabValues.update}, Belum=${p.kabValues.belum}">(Kab: ${p.kabValues.total})</span>`)
+        : '';
+      const openBtn = status === 'pending'
+        ? `<button type="button" class="btn-open-single-kab" data-kab-id="${p.kabId}" style="margin-left:6px; font-size:10px; padding:1px 6px; cursor:pointer; background:#fff; border:1px solid #d35400; color:#d35400; border-radius:3px; font-weight:600;">▶ Buka Tab</button>`
+        : '';
       return `
         <div ${activeAttr} style="margin-bottom:6px; padding: 2px 4px; border-radius: 4px; ${status === 'active' ? 'background: rgba(72, 77, 222, 0.08);' : ''}">
           <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:2px;">
-            <span>${statusIcon} <strong>${p.kabName}</strong></span>
+            <span>${statusIcon} <strong>${p.kabName}</strong>${kabBadge}${openBtn}</span>
             <span>${done}/${total} kec</span>
           </div>
           <div style="background:#e0e0e0;border-radius:4px;height:8px;overflow:hidden;">
@@ -1554,6 +1566,28 @@ function setupBkbMonitoring() {
 
     listEl.innerHTML = rows.join('');
     if (batchProgressEl) batchProgressEl.style.display = 'block';
+
+    // Event listener untuk tombol manual buka tab per kabupaten
+    listEl.querySelectorAll('.btn-open-single-kab').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const kabId = btn.getAttribute('data-kab-id');
+        if (kabId) {
+          btn.disabled = true;
+          btn.textContent = '⏳ Membuka...';
+          chrome.runtime.sendMessage({ action: 'openSingleKabTab', kabId });
+          setTimeout(refreshStatus, 1500);
+        }
+      });
+    });
+
+    // Update tombol "Buka Kota Pending"
+    const retryPendingBtn = document.getElementById('retry-pending-batch-btn');
+    if (retryPendingBtn) {
+      const pendingItems = plan.filter(p => p.status === 'pending');
+      retryPendingBtn.style.display = pendingItems.length > 0 ? 'inline-block' : 'none';
+      retryPendingBtn.textContent = `🚀 Buka ${pendingItems.length} Kota Pending`;
+    }
 
     // Auto scroll kabupaten yang aktif ke dalam view HANYA saat berganti kabupaten (agar tidak mengganggu scroll manual user)
     const activeItem = plan.find(p => p.status === 'active');
@@ -1596,6 +1630,7 @@ function setupBkbMonitoring() {
             p.results = tabState.results || [];
             p.currentIndex = tabState.currentIndex || 0;
             p.status = tabState.mode === 'done' ? 'done' : 'active';
+            if (tabState.kabValues) p.kabValues = tabState.kabValues;
           } else {
             p.status = 'pending';
           }
@@ -1694,8 +1729,16 @@ function setupBkbMonitoring() {
     // Langsung aktifkan semua kabupaten untuk dibuka secara bersamaan
     const initialTabsCount = plan.length;
 
+    // Bersihkan key batch tab lama agar tidak ada residu data dari sesi sebelumnya
+    const allLocal = await new Promise(r => chrome.storage.local.get(null, r));
+    const oldTabKeys = Object.keys(allLocal).filter(k => k.startsWith('bkbMonitoringKec_'));
+    if (oldTabKeys.length > 0) {
+      await new Promise(r => chrome.storage.local.remove(oldTabKeys, r));
+    }
+
     const batchMeta = {
       plan, targetRoute, initialWaitMs, loopWaitMs,
+      provTotal: null,
       startedAt: Date.now()
     };
 
@@ -1864,12 +1907,35 @@ function setupBkbMonitoring() {
     });
   }
 
-  // ── Reset batch ──
+  // ── Buka semua kota yang masih pending ──
+  const retryPendingBtn = document.getElementById('retry-pending-batch-btn');
+  if (retryPendingBtn) {
+    retryPendingBtn.addEventListener('click', () => {
+      chrome.storage.local.get(['bkbMonitoringBatch'], (res) => {
+        const batchMeta = res.bkbMonitoringBatch;
+        if (!batchMeta || !Array.isArray(batchMeta.plan)) return;
+        chrome.storage.local.get(null, (all) => {
+          const activeKecKeys = Object.keys(all).filter(k => k.startsWith('bkbMonitoringKec_'));
+          const createdKabIds = new Set(activeKecKeys.map(k => all[k]?.kabId).filter(Boolean));
+          const pending = batchMeta.plan.filter(p => !createdKabIds.has(p.kabId) && p.status !== 'done');
+          pending.forEach((p, idx) => {
+            setTimeout(() => {
+              chrome.runtime.sendMessage({ action: 'openSingleKabTab', kabId: p.kabId });
+            }, idx * 1000);
+          });
+          retryPendingBtn.textContent = '⏳ Membuka...';
+          setTimeout(refreshStatus, 2000);
+        });
+      });
+    });
+  }
+
+  // ── Reset batch & monitoring ──
   const resetBatchBtn = document.getElementById('reset-batch-btn');
   if (resetBatchBtn) {
     resetBatchBtn.addEventListener('click', () => {
       chrome.storage.local.get(null, (all) => {
-        const keysToRemove = ['bkbMonitoringBatch'];
+        const keysToRemove = ['bkbMonitoringBatch', 'bkbMonitoring'];
         Object.keys(all).forEach(k => {
           if (k.startsWith('bkbMonitoringKec_')) {
             keysToRemove.push(k);
@@ -1877,21 +1943,14 @@ function setupBkbMonitoring() {
         });
         chrome.storage.local.remove(keysToRemove, () => {
           if (batchProgressEl) batchProgressEl.style.display = 'none';
-          setBkbMonitoringStatus('Batch direset. Tekan Mulai.');
+          setBkbMonitoringStatus('Direset. Tekan Mulai.');
+          renderBkbMonitoringResults([]);
+          const outEl = document.getElementById('monitoring-k0-output');
+          if (outEl) outEl.value = '';
+          const resEl = document.getElementById('monitoring-k0-results');
+          if (resEl) resEl.textContent = 'Belum ada data.';
           if (startBtn) startBtn.disabled = false;
         });
-      });
-    });
-  }
-
-  // ── Reset single-tab monitoring ──
-  if (resetBtn) {
-    resetBtn.addEventListener('click', () => {
-      chrome.storage.local.remove('bkbMonitoring', () => {
-        setBkbMonitoringStatus('Direset. Tekan Mulai.');
-        renderBkbMonitoringResults([]);
-        if (startBtn) startBtn.disabled = false;
-        if (modeProvRadio) { modeProvRadio.checked = true; onModeChange(); }
       });
     });
   }
@@ -2394,7 +2453,11 @@ function setupFormSubmit(formId, tabName) {
             jenisLaporan,
             desa: data.desa,
             desaCode,
-            sasaran: defaultSasaran
+            sasaran: defaultSasaran,
+            folderMode: document.querySelector(`input[name="folder-mode-${tabName}"]:checked`)?.value || 'kab',
+            tabelName: (urlTableData[tabName] && urlTableData[tabName][activeSubmenuId] && urlTableData[tabName][activeSubmenuId].find(e => e.url === (queue[0] && queue[0].url))) ? urlTableData[tabName][activeSubmenuId].find(e => e.url === queue[0].url).nama : '',
+            kotaAsli: (selectedCityIds.length === 1 && cityNameMap[selectedCityIds[0]]) ? cityNameMap[selectedCityIds[0]] : kab,
+            isBatchKabupaten: queue.length > 1
           };
 
           data.sasaran = defaultSasaran;
@@ -2412,7 +2475,7 @@ function setupFormSubmit(formId, tabName) {
             const fullBatchQueue = [];
             queue.forEach((item, idx) => {
               const dataSingle = { ...data, downloadQueue: [item], progressKey: keys[idx] };
-              dataSingle.downloadQueue[0].renameContext = payload;
+              dataSingle.downloadQueue[0].renameContext = item.renameContext || payload;
               saveRetryState(keys[idx], dataSingle);
               fullBatchQueue.push(dataSingle);
             });
@@ -2432,7 +2495,7 @@ function setupFormSubmit(formId, tabName) {
             // Mode Paralel (Lama)
             queue.forEach((item, idx) => {
               const dataSingle = { ...data, downloadQueue: [item], progressKey: keys[idx] };
-              dataSingle.downloadQueue[0].renameContext = payload;
+              dataSingle.downloadQueue[0].renameContext = item.renameContext || payload;
               saveRetryState(keys[idx], dataSingle);
             });
             chrome.runtime.sendMessage({ action: "setRenameContext", payload });

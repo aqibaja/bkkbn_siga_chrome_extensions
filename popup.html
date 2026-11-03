@@ -142,8 +142,9 @@
           <div id="monitoring-batch-progress-list"
             style="max-height:200px; overflow-y:auto; font-size:12px; border:1px solid #ddd; border-radius:4px; padding:8px; background:#fafafa;">
           </div>
-          <div style="margin-top:8px; display:flex; gap:8px;">
+          <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap;">
             <button id="copy-batch-result" type="button" class="btn-copy">📋 Salin Semua ke Clipboard</button>
+            <button id="retry-pending-batch-btn" type="button" class="btn-copy" style="background:#2a7a2a; border-color:#2a7a2a; font-size:12px; display:none;">🚀 Buka Kota Pending</button>
             <button id="reset-batch-btn" type="button" class="btn-reset-monitoring" style="font-size:12px;">🗑️ Reset
               Batch</button>
             <span id="copy-batch-note" class="text-muted" style="font-size:12px;"></span>
@@ -163,7 +164,6 @@
 
         <div style="display:flex; gap:8px; margin-bottom:14px;">
           <button id="start-monitoring-k0" type="button" class="btn-start-monitoring">▶ Mulai Ambil Data</button>
-          <button id="reset-monitoring-k0" type="button" class="btn-reset-monitoring">🔄 Reset</button>
         </div>
 
         <div id="monitoring-k0-status" class="monitoring-status">Status: Menunggu</div>
@@ -229,6 +229,10 @@
                   <div style="display: flex; align-items: center; gap: 8px; text-align: left;">
                     <input type="radio" name="folder-mode-tahunan" id="folder-mode-tabel-tahunan" value="tabel" style="cursor:pointer; width:16px; height:16px; margin:0;">
                     <label for="folder-mode-tabel-tahunan" style="font-weight:bold; color:#0c4a6e; cursor:pointer; margin:0; text-transform:none; font-size:13px; line-height: 1.2;">📁 Buat Folder per Tabel</label>
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 8px; text-align: left;">
+                    <input type="radio" name="folder-mode-tahunan" id="folder-mode-tabel-kab-tahunan" value="tabel_kab" style="cursor:pointer; width:16px; height:16px; margin:0;">
+                    <label for="folder-mode-tabel-kab-tahunan" style="font-weight:bold; color:#0c4a6e; cursor:pointer; margin:0; text-transform:none; font-size:13px; line-height: 1.2;">📁 Buat Folder Tabel + Kab/Kota</label>
                   </div>
                   <div style="display: flex; align-items: center; gap: 8px; text-align: left;">
                     <input type="radio" name="folder-mode-tahunan" id="folder-mode-none-tahunan" value="none" style="cursor:pointer; width:16px; height:16px; margin:0;">
@@ -410,6 +414,10 @@
                   <div style="display: flex; align-items: center; gap: 8px; text-align: left;">
                     <input type="radio" name="folder-mode-bulanan" id="folder-mode-tabel-bulanan" value="tabel" style="cursor:pointer; width:16px; height:16px; margin:0;">
                     <label for="folder-mode-tabel-bulanan" style="font-weight:bold; color:#0c4a6e; cursor:pointer; margin:0; text-transform:none; font-size:13px; line-height: 1.2;">📁 Buat Folder per Tabel</label>
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 8px; text-align: left;">
+                    <input type="radio" name="folder-mode-bulanan" id="folder-mode-tabel-kab-bulanan" value="tabel_kab" style="cursor:pointer; width:16px; height:16px; margin:0;">
+                    <label for="folder-mode-tabel-kab-bulanan" style="font-weight:bold; color:#0c4a6e; cursor:pointer; margin:0; text-transform:none; font-size:13px; line-height: 1.2;">📁 Buat Folder Tabel + Kab/Kota</label>
                   </div>
                   <div style="display: flex; align-items: center; gap: 8px; text-align: left;">
                     <input type="radio" name="folder-mode-bulanan" id="folder-mode-none-bulanan" value="none" style="cursor:pointer; width:16px; height:16px; margin:0;">
