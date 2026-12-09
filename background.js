@@ -105,7 +105,8 @@ function processNextBatch() {
                             folderMode: data.folderMode || data.downloadQueue?.[0]?.renameContext?.folderMode || '',
                             tabelName: data.tabelName || data.downloadQueue?.[0]?.renameContext?.tabelName || '',
                             kotaAsli: data.kotaAsli || data.selectedCities || '',
-                            isBatchKabupaten: data.isBatchKabupaten !== undefined ? data.isBatchKabupaten : true
+                            isBatchKabupaten: data.isBatchKabupaten !== undefined ? data.isBatchKabupaten : true,
+                            conflictAction: data.conflictAction || data.downloadQueue?.[0]?.renameContext?.conflictAction || 'uniquify'
                         },
                     });
                 } else {
@@ -784,8 +785,9 @@ chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
         }
         
         const newName = `${folderPath}${prefix ? prefix + '-' : ''}${sanitize(originalBase)}.${sanitize(originalExt)}`;
-        console.log('[rename] buildFileName ->', { context, newName });
-        suggest({ filename: newName, conflictAction: 'uniquify' });
+        const resolvedConflictAction = context.conflictAction === 'overwrite' ? 'overwrite' : 'uniquify';
+        console.log('[rename] buildFileName ->', { context, newName, conflictAction: resolvedConflictAction });
+        suggest({ filename: newName, conflictAction: resolvedConflictAction });
     };
 
     // Langkah 1: Cek blob-key spesifik (paling prioritas)
@@ -821,6 +823,7 @@ chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
                                 tabelName: autoData.tabelName || '',
                                 isBatchKabupaten: autoData.isBatchKabupaten || false,
                                 kotaAsli: autoData.kotaAsli || '',
+                                conflictAction: autoData.conflictAction || 'uniquify',
                             };
                         console.log('[rename] auto tab context applied', { tabKey, context });
                         buildFileName(context);
