@@ -24,6 +24,9 @@
         </div>
       </div>
       <div class="header-actions">
+        <button id="btn-content-audit-status" class="btn-outline btn-content-audit" style="display: none;" title="Pemeriksaan sidik jari isi file Excel (nama beda, isi sama)">
+          🔬 Cek isi file...
+        </button>
         <button id="btn-append-folder" class="btn-secondary" style="display: none;" title="Tambahkan folder lain ke sesi audit ini">
           <span class="icon">➕</span> Tambah Folder
         </button>
@@ -225,12 +228,15 @@
 
       <!-- KPI Stats Grid -->
       <div class="stats-grid">
-        <div class="stat-card stat-accent-blue">
+        <div class="stat-card stat-accent-blue stat-card-clickable" id="card-total-files-stat">
           <div class="stat-icon-wrap bg-blue">
             <span class="stat-icon">📄</span>
           </div>
           <div class="stat-content">
-            <div class="stat-label">Total File Terdeteksi</div>
+            <div class="stat-label-row">
+              <span class="stat-label">Total File Terdeteksi</span>
+              <span class="stat-jump-pill stat-jump-pill-purple" id="stat-dup-jump-pill" style="display: none;" title="Ditemukan file dobel download — klik untuk melihat daftarnya">♊ 0 Dobel ↓</span>
+            </div>
             <div class="stat-value" id="stat-total-files">0</div>
             <div class="stat-sub" id="stat-folder-name">-</div>
           </div>
@@ -490,6 +496,126 @@
         </div>
       </div>
 
+      <!-- Section: Deteksi File Duplikat / Dobel Download -->
+      <div id="section-duplicates" class="panel-section panel-duplicates" style="display: none;">
+        <div class="panel-header panel-header-controls">
+          <div>
+            <h2 class="panel-title" id="dup-section-title">♊ Deteksi File Duplikat / Dobel Download</h2>
+            <p class="panel-desc" id="dup-section-desc">Wilayah &amp; tabel berikut memiliki lebih dari 1 file (misalnya terunduh ganda dengan akhiran <code>(1)</code> atau di subfolder berbeda). Sistem otomatis mempertahankan 1 file terbaik; Anda dapat menghapus salinan kelebihannya langsung dari disk.</p>
+          </div>
+          <span class="badge-count-purple" id="dup-badge-count">0 Duplikat</span>
+        </div>
+
+        <div class="zerokb-action-bar">
+          <div class="zerokb-select-controls">
+            <label class="zerokb-checkbox-label">
+              <input type="checkbox" id="dup-select-all" checked>
+              <span>Pilih Semua Salinan Berlebih (<strong id="dup-selected-count">0</strong> terpilih)</span>
+            </label>
+          </div>
+          <div class="zerokb-action-buttons">
+            <button type="button" id="btn-dup-copy" class="btn-alert-outline">
+              📋 Salin Daftar Duplikat
+            </button>
+            <button type="button" id="btn-dup-delete-disk" class="btn-danger-outline">
+              🗑️ Hapus 0 Salinan Duplikat di Disk
+            </button>
+          </div>
+        </div>
+
+        <div class="filter-bar" id="dup-filter-bar">
+          <div class="search-box">
+            <span class="search-icon">🔍</span>
+            <input type="text" id="input-dup-search" placeholder="Cari nama file duplikat, desa, kecamatan, kabupaten, atau tabel..." autocomplete="off">
+          </div>
+          <div class="filter-dropdowns">
+            <select id="select-dup-kab">
+              <option value="">Semua Kabupaten</option>
+            </select>
+            <select id="select-dup-table">
+              <option value="">Semua Tabel</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="matrix-table-wrapper zerokb-table-wrapper">
+          <table class="matrix-table" id="dup-table">
+            <thead>
+              <tr>
+                <th style="width: 36px; text-align: center;">✓</th>
+                <th style="width: 40px; text-align: center;">#</th>
+                <th style="min-width: 240px;">Salinan Duplikat (Akan Dihapus)</th>
+                <th style="width: 90px; text-align: center;">Ukuran</th>
+                <th style="min-width: 175px;">Wilayah Terdeteksi</th>
+                <th style="min-width: 110px;">Tabel &amp; Periode</th>
+                <th style="min-width: 220px;">File Utama (✅ Tetap Disimpan)</th>
+              </tr>
+            </thead>
+            <tbody id="dup-tbody">
+              <!-- Populated by JS -->
+            </tbody>
+          </table>
+        </div>
+        <div class="table-footer">
+          <div id="dup-table-info" class="text-muted">Menampilkan 0 file duplikat</div>
+          <div class="text-muted" style="font-size: 11.5px;">🛡️ Aman: 1 file terbaik per wilayah &amp; tabel selalu dipertahankan dan tidak ikut dihapus.</div>
+        </div>
+      </div>
+
+      <!-- Section: Deteksi File Nama Beda Tapi Isi Sama (Tertukar / Content Audit) -->
+      <div id="section-content-duplicates" class="panel-section panel-content-dup" style="display: none;">
+        <div class="panel-header panel-header-controls">
+          <div>
+            <h2 class="panel-title" id="content-dup-title">🔬 Deteksi Nama Beda Tapi Isi Excel Sama (Tertukar)</h2>
+            <p class="panel-desc" id="content-dup-desc">File-file berikut memiliki <strong>nama wilayah berbeda</strong>, namun <strong>isi tabel Excel-nya identik</strong> (biasanya karena file tertukar saat download). Sistem mencocokkan nama wilayah di dalam isi Excel untuk menandai mana yang benar dan mana yang perlu diunduh ulang.</p>
+          </div>
+          <span class="badge-count-rose" id="content-dup-badge">0 Temuan</span>
+        </div>
+
+        <div class="zerokb-action-bar">
+          <div class="zerokb-select-controls">
+            <label class="zerokb-checkbox-label">
+              <input type="checkbox" id="content-dup-select-all" checked>
+              <span>Pilih Semua yang Tertukar / Perlu Unduh (<strong id="content-dup-selected-count">0</strong> terpilih)</span>
+            </label>
+          </div>
+          <div class="zerokb-action-buttons">
+            <button type="button" id="btn-content-dup-copy" class="btn-alert-outline">
+              📋 Salin Daftar
+            </button>
+            <button type="button" id="btn-content-dup-delete" class="btn-danger-outline">
+              🗑️ Hapus 0 File Tertukar di Disk
+            </button>
+            <button type="button" id="btn-content-dup-queue" class="btn-alert-primary">
+              ⚡ Antrekan Download Ulang (0)
+            </button>
+          </div>
+        </div>
+
+        <div class="matrix-table-wrapper zerokb-table-wrapper">
+          <table class="matrix-table" id="content-dup-table">
+            <thead>
+              <tr>
+                <th style="width: 36px; text-align: center;">✓</th>
+                <th style="width: 72px; text-align: center;">Grup</th>
+                <th style="min-width: 240px;">Nama File &amp; Lokasi Folder</th>
+                <th style="width: 85px; text-align: center;">Ukuran</th>
+                <th style="min-width: 170px;">Wilayah di Nama File</th>
+                <th style="min-width: 110px;">Tabel &amp; Periode</th>
+                <th style="min-width: 245px;">Analisis Isi Excel</th>
+              </tr>
+            </thead>
+            <tbody id="content-dup-tbody">
+              <!-- Populated by JS -->
+            </tbody>
+          </table>
+        </div>
+        <div class="table-footer">
+          <div id="content-dup-table-info" class="text-muted">Menampilkan 0 file dengan isi identik</div>
+          <div class="text-muted" style="font-size: 11.5px;">💡 File bertanda <strong>✅ Isi Cocok</strong> tidak dicentang otomatis. File bertanda <strong>🔴 Isi Tertukar</strong> dicentang agar bisa langsung diunduh ulang (timpa).</div>
+        </div>
+      </div>
+
       <!-- Section: Prioritas Utama - Wilayah/Desa Yang Kurang -->
       <div id="section-top-missing" class="panel-section">
         <div class="panel-header">
@@ -695,12 +821,12 @@
       <div class="modal-header">
         <div class="modal-title-wrap">
           <span class="modal-icon">🗑️</span>
-          <h3 class="modal-title">Hapus Permanen File 0 KB di Disk</h3>
+          <h3 class="modal-title" id="delete-modal-title">Hapus Permanen File 0 KB di Disk</h3>
         </div>
         <button type="button" class="btn-modal-close" id="btn-close-delete-modal">✕</button>
       </div>
       <div class="modal-body">
-        <p class="modal-desc">
+        <p class="modal-desc" id="delete-modal-desc">
           Sistem akan menghapus permanen <strong id="delete-modal-count" class="text-danger">0</strong> file berukuran 0 KB / kosong yang tercentang dari folder di komputer Anda.
         </p>
 

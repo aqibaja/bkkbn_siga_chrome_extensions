@@ -25,6 +25,8 @@
   let scannedFolders = [];               // Daftar folder root terpindai: [{ name, count }]
   let parsedFiles = [];                  // File yang berhasil di-parse
   let zeroKbFiles = [];                  // File berukuran <= zeroKbThreshold
+  let duplicateGroups = [];              // Grup file duplikat (dobel download pada entitas+tabel+periode yang sama)
+  let duplicateExcessFiles = [];         // Salinan duplikat berlebih selain 1 file utama terbaik
   let detectedTables = [];               // Tabel yang dievaluasi (sorted natural)
   let entityMap = {};                    // Map entitas -> status ketersediaan file tabel
   let tableSummary = {};                 // Ringkasan ketersediaan per tabel
@@ -64,15 +66,27 @@
   let zeroKbFilterTable = '';
   let zeroKbFilterLevel = '';
   let zeroKbHideHasValid = false;
+  let dupSearchQuery = '';
+  let dupFilterKab = '';
+  let dupFilterTable = '';
   let kabCoverageRows = [];              // Ringkasan kelengkapan per (Kab/Kota, Tingkat, Tabel, Periode)
   let coverageSearchQuery = '';
   let coverageFilterKab = '';
   let coverageFilterTable = '';
   let coverageOnlyIncomplete = true;
   let pendingRetryItems = [];            // Item terstandardisasi untuk dimasukkan ke antrean
-  let pendingRetrySource = 'missing';    // 'missing' | 'zerokb' | 'coverage'
+  let pendingRetrySource = 'missing';    // 'missing' | 'zerokb' | 'coverage' | 'content_dup'
+  let pendingDeleteMode = 'zerokb';      // 'zerokb' | 'duplicates' | 'content_dup'
+  let pendingDeleteTargets = [];         // Target file untuk modal hapus di disk
+
+  // Content Audit State (Nama Beda tapi Isi Sama)
+  let contentAuditRunId = 0;
+  let contentDupGroups = [];
+  let contentDupItems = [];
+  let swappedPathSet = new Set();
 
   // ── DOM Elements: Header & Controls ─────────────────────
+  const btnContentAuditStatus = document.getElementById('btn-content-audit-status');
   const btnAppendFolder = document.getElementById('btn-append-folder');
   const btnReselectFolder = document.getElementById('btn-reselect-folder');
   const btnReconfig = document.getElementById('btn-reconfig');
@@ -117,6 +131,8 @@
   const dashboardSection = document.getElementById('dashboard-section');
   const sectionKabCoverage = document.getElementById('section-kab-coverage');
   const sectionZeroKb = document.getElementById('section-zero-kb');
+  const sectionDuplicates = document.getElementById('section-duplicates');
+  const sectionContentDuplicates = document.getElementById('section-content-duplicates');
   const sectionTableSummary = document.getElementById('section-table-summary');
   const sectionMatrix = document.getElementById('section-matrix');
 
@@ -135,6 +151,8 @@
   const loadingFill = document.getElementById('loading-progress-fill');
 
   // KPI Stats
+  const cardTotalFilesStat = document.getElementById('card-total-files-stat');
+  const statDupJumpPill = document.getElementById('stat-dup-jump-pill');
   const statTotalFiles = document.getElementById('stat-total-files');
   const statFolderName = document.getElementById('stat-folder-name');
   const statTablesLabel = document.getElementById('stat-tables-label');
@@ -178,6 +196,32 @@
   const zerokbTbody = document.getElementById('zerokb-tbody');
   const zerokbTableInfo = document.getElementById('zerokb-table-info');
   const zerokbDeleteHint = document.getElementById('zerokb-delete-hint');
+
+  // Duplicates Panel Elements
+  const dupSectionTitle = document.getElementById('dup-section-title');
+  const dupSectionDesc = document.getElementById('dup-section-desc');
+  const dupBadgeCount = document.getElementById('dup-badge-count');
+  const dupSelectAll = document.getElementById('dup-select-all');
+  const dupSelectedCount = document.getElementById('dup-selected-count');
+  const btnDupCopy = document.getElementById('btn-dup-copy');
+  const btnDupDeleteDisk = document.getElementById('btn-dup-delete-disk');
+  const inputDupSearch = document.getElementById('input-dup-search');
+  const selectDupKab = document.getElementById('select-dup-kab');
+  const selectDupTable = document.getElementById('select-dup-table');
+  const dupTbody = document.getElementById('dup-tbody');
+  const dupTableInfo = document.getElementById('dup-table-info');
+
+  // Content Duplicates Panel Elements (Nama Beda, Isi Sama)
+  const contentDupTitle = document.getElementById('content-dup-title');
+  const contentDupDesc = document.getElementById('content-dup-desc');
+  const contentDupBadge = document.getElementById('content-dup-badge');
+  const contentDupSelectAll = document.getElementById('content-dup-select-all');
+  const contentDupSelectedCount = document.getElementById('content-dup-selected-count');
+  const btnContentDupCopy = document.getElementById('btn-content-dup-copy');
+  const btnContentDupDelete = document.getElementById('btn-content-dup-delete');
+  const btnContentDupQueue = document.getElementById('btn-content-dup-queue');
+  const contentDupTbody = document.getElementById('content-dup-tbody');
+  const contentDupTableInfo = document.getElementById('content-dup-table-info');
 
   // Banners & Section Headers
   const alertBanner = document.getElementById('alert-banner');
@@ -227,8 +271,10 @@
   const modalMissingKecsText = document.getElementById('modal-missing-kecs-text');
   const modalMissingTablesText = document.getElementById('modal-missing-tables-text');
 
-  // Modal Konfirmasi Hapus 0 KB
+  // Modal Konfirmasi Hapus 0 KB / Duplikat
   const modalConfirmDelete = document.getElementById('modal-confirm-delete');
+  const deleteModalTitle = document.getElementById('delete-modal-title');
+  const deleteModalDesc = document.getElementById('delete-modal-desc');
   const btnCloseDeleteModal = document.getElementById('btn-close-delete-modal');
   const btnCancelDeleteModal = document.getElementById('btn-cancel-delete-modal');
   const btnConfirmDeleteNow = document.getElementById('btn-confirm-delete-now');
@@ -584,6 +630,14 @@
     }
   });
 
+  cardTotalFilesStat?.addEventListener('click', () => {
+    if (sectionDuplicates && sectionDuplicates.style.display !== 'none') {
+      sectionDuplicates.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (duplicateExcessFiles.length === 0) {
+      showToast('Tidak ada file duplikat — setiap wilayah & tabel hanya memiliki 1 file unik!', 'success');
+    }
+  });
+
   cardZeroKbStat?.addEventListener('click', () => {
     if (sectionZeroKb && sectionZeroKb.style.display !== 'none') {
       sectionZeroKb.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -798,6 +852,7 @@
     loadingSection.style.display = 'none';
     dashboardSection.style.display = 'none';
     dropzoneSection.style.display = 'flex';
+    if (btnContentAuditStatus) btnContentAuditStatus.style.display = 'none';
     if (btnAppendFolder) btnAppendFolder.style.display = 'none';
     btnReselectFolder.style.display = 'none';
     btnReconfig.style.display = 'none';
@@ -809,6 +864,7 @@
     loadingSection.style.display = 'none';
     dropzoneSection.style.display = 'none';
     dashboardSection.style.display = 'block';
+    if (btnContentAuditStatus) btnContentAuditStatus.style.display = 'inline-flex';
     if (btnAppendFolder) btnAppendFolder.style.display = 'inline-flex';
     btnReselectFolder.style.display = 'inline-flex';
     btnReconfig.style.display = 'inline-flex';
@@ -1168,12 +1224,19 @@
   }
 
   // ── 5. Evaluation & Aggregation Engine ───────────────────
+  function getDuplicateGroupKey(pf) {
+    const tbl = normalizeTableName(pf.tableName || '') || 'Lainnya';
+    return `${pf.fileLevel}|${pf.kabCode || cleanKey(pf.kab)}|${pf.kecCode || cleanKey(pf.kec)}|${pf.desaCode || cleanKey(pf.desa)}|${tbl}|${pf.periode || ''}|${pf.tahun || ''}|${pf.tipe || ''}`;
+  }
+
   function evaluateAudit() {
     loadingFill.style.width = '60%';
     loadingDetail.textContent = `Mengurai ${rawSpreadsheetFiles.length.toLocaleString('id-ID')} file & memeriksa ukuran file...`;
 
     parsedFiles = [];
     zeroKbFiles = [];
+    duplicateGroups = [];
+    duplicateExcessFiles = [];
     detectedPeriode = '';
     detectedTahun = '';
     detectedTipe = '';
@@ -1182,6 +1245,7 @@
     const tableSet = new Set();
     const detectedKabs = new Map();
     const healthySignatures = new Set();
+    const dupBucketMap = new Map();
     let desaFilesCount = 0;
     let kecFilesCount = 0;
     let kabFilesCount = 0;
@@ -1195,7 +1259,11 @@
       parsed.isZeroKb = fileSize <= zeroKbThreshold;
       parsed.rootFolder = p.includes('/') ? p.split('/')[0] : 'Folder Pilihan';
       parsed.signature = getParsedEntitySignature(parsed);
+      parsed.dupKey = getDuplicateGroupKey(parsed);
       parsedFiles.push(parsed);
+
+      if (!dupBucketMap.has(parsed.dupKey)) dupBucketMap.set(parsed.dupKey, []);
+      dupBucketMap.get(parsed.dupKey).push(parsed);
 
       if (!parsed.isZeroKb) {
         healthySignatures.add(parsed.signature);
@@ -1243,6 +1311,54 @@
       if (a.hasValidCopy !== b.hasValidCopy) return a.hasValidCopy ? 1 : -1;
       return (a.fullPath || '').localeCompare(b.fullPath || '', undefined, { numeric: true, sensitivity: 'base' });
     });
+
+    // Kumpulkan grup file duplikat / dobel download (2+ file untuk entitas + tabel + periode yang sama)
+    const hasDupSuffix = (name) => /\(\d+\)\.[^.]+$/.test(name || '');
+    let excessIdx = 0;
+    for (const [dupKey, files] of dupBucketMap.entries()) {
+      if (files.length < 2) continue;
+
+      // Pilih 1 file terbaik sebagai file utama (keptFile):
+      // 1) Sehat (> threshold), 2) Ukuran terbesar, 3) Tanpa suffix (1)/(2), 4) Terbaru
+      const sorted = [...files].sort((a, b) => {
+        if (a.isZeroKb !== b.isZeroKb) return a.isZeroKb ? 1 : -1;
+        if (b.size !== a.size) return b.size - a.size;
+        const aHasSuf = hasDupSuffix(a.fileName);
+        const bHasSuf = hasDupSuffix(b.fileName);
+        if (aHasSuf !== bHasSuf) return aHasSuf ? 1 : -1;
+        return (b.file.lastModified || 0) - (a.file.lastModified || 0);
+      });
+
+      const kept = sorted[0];
+      const excessList = sorted.slice(1);
+      duplicateGroups.push({ dupKey, kept, excessList, totalCount: files.length });
+
+      excessList.forEach(pf => {
+        duplicateExcessFiles.push({
+          id: `dup_${excessIdx++}`,
+          pf,
+          file: pf.file,
+          size: pf.size,
+          fileName: pf.fileName,
+          fullPath: pf.fullPath,
+          rootFolder: pf.rootFolder,
+          keptFileName: kept.fileName,
+          keptPath: kept.fullPath,
+          keptSize: kept.size,
+          keptParentDirHandle: kept.file.parentDirHandle || null,
+          keptFileHandleName: kept.file.fileHandleName || kept.fileName,
+          groupTotalCount: files.length,
+          selected: true,
+          parentDirHandle: pf.file.parentDirHandle || null,
+          rootDirHandle: pf.file.rootDirHandle || null,
+          fileHandleName: pf.file.fileHandleName || pf.fileName
+        });
+      });
+    }
+
+    duplicateExcessFiles.sort((a, b) =>
+      (a.fullPath || '').localeCompare(b.fullPath || '', undefined, { numeric: true, sensitivity: 'base' })
+    );
 
     // Tentukan Kabupaten dominan dari file jika ada
     let topKabCode = '';
@@ -1497,11 +1613,16 @@
           const existing = entityMap[targetKey].tables[t];
           // Jangan timpa file sehat (> threshold) dengan file 0 KB
           if (!existing || existing.isZeroKb || !pf.isZeroKb) {
+            const prevCount = existing ? (existing.fileCount || 1) : 0;
+            const prevPaths = existing ? (existing.duplicatePaths || [existing.path]) : [];
+            const nextPaths = prevPaths.includes(pf.fullPath) ? prevPaths : [...prevPaths, pf.fullPath];
             entityMap[targetKey].tables[t] = {
               name: pf.fileName,
               path: pf.fullPath,
               size: pf.size,
               isZeroKb: pf.isZeroKb,
+              fileCount: prevCount + 1,
+              duplicatePaths: nextPaths,
               lastModified: pf.file.lastModified,
               periode: pf.periode,
               tahun: pf.tahun,
@@ -1509,6 +1630,12 @@
               jenisLaporan: pf.jenisLaporan,
               sasaran: pf.sasaran
             };
+          } else if (existing) {
+            existing.fileCount = (existing.fileCount || 1) + 1;
+            existing.duplicatePaths = existing.duplicatePaths || [existing.path];
+            if (!existing.duplicatePaths.includes(pf.fullPath)) {
+              existing.duplicatePaths.push(pf.fullPath);
+            }
           }
         }
       }
@@ -1551,6 +1678,13 @@
     kabCoverageRows = computeKabCoverageRows();
 
     loadingFill.style.width = '100%';
+
+    // Reset & jalankan audit sidik jari isi file di latar belakang (deteksi nama beda, isi sama)
+    contentDupGroups = [];
+    contentDupItems = [];
+    swappedPathSet = new Set();
+    renderContentDuplicatesSection();
+    runContentAuditAsync();
 
     // Render Dashboard
     renderDashboard();
@@ -1758,6 +1892,26 @@
     const isZeroKbMode = (activeEffectiveScope === 'zero_kb');
     const needDownloadZeroKb = zeroKbFiles.filter(z => !z.hasValidCopy);
     const uniqueNeedDownloadZeroKbCount = buildRetryItemsFromZeroKb(needDownloadZeroKb).length;
+    const dupExcessCount = duplicateExcessFiles.length;
+    const dupGroupCount = duplicateGroups.length;
+    const uniqueFilesCount = Math.max(0, parsedFiles.length - dupExcessCount);
+
+    // Update indikator Duplikat di KPI Card Total File
+    if (statDupJumpPill) {
+      if (dupExcessCount > 0) {
+        statDupJumpPill.style.display = 'inline-block';
+        statDupJumpPill.textContent = `♊ ${dupExcessCount.toLocaleString('id-ID')} Dobel ↓`;
+        statDupJumpPill.title = `Ditemukan ${dupGroupCount} wilayah/tabel yang dobel download (${dupExcessCount} file salinan berlebih) — klik untuk melihat & membersihkannya`;
+      } else {
+        statDupJumpPill.style.display = 'none';
+      }
+    }
+    if (cardTotalFilesStat) {
+      cardTotalFilesStat.style.cursor = dupExcessCount > 0 ? 'pointer' : 'default';
+      cardTotalFilesStat.title = dupExcessCount > 0
+        ? `${parsedFiles.length} file fisik (${uniqueFilesCount} unik + ${dupExcessCount} file dobel) — klik untuk lompat ke daftar duplikat`
+        : '';
+    }
 
     // Update KPI Card 0 KB (selalu tampil di semua mode)
     if (statZeroKbCount) {
@@ -1800,7 +1954,9 @@
       dashboardScopeSubinfo.textContent = `${scannedFolders.length} Folder • ${totalFiles.toLocaleString('id-ID')} File • ${zeroKbFiles.length} File 0 KB • ${totalCovAbsent} Wilayah Belum Ada`;
 
       statTotalFiles.textContent = totalFiles.toLocaleString('id-ID');
-      statFolderName.textContent = folderName;
+      statFolderName.textContent = dupExcessCount > 0
+        ? `${uniqueFilesCount.toLocaleString('id-ID')} unik + ${dupExcessCount.toLocaleString('id-ID')} duplikat (${folderName})`
+        : folderName;
 
       if (statTablesLabel) statTablesLabel.textContent = 'File Sehat (> Batas)';
       statTotalTables.textContent = healthyFiles.toLocaleString('id-ID');
@@ -1855,6 +2011,7 @@
 
       renderKabCoverageSection(true);
       renderZeroKbSection(true);
+      renderDuplicatesSection();
       return;
     }
 
@@ -1908,11 +2065,18 @@
     }
 
     dashboardScopeBadge.textContent = scopeBadgeText;
-    dashboardScopeSubinfo.textContent = `Target: ${totalEntities.toLocaleString('id-ID')} ${targetEntityName} • ${detectedTables.length} Tabel Diharapkan • ${parsedFiles.length.toLocaleString('id-ID')} File di Disk${zeroKbFiles.length > 0 ? ` • ⚠️ ${zeroKbFiles.length.toLocaleString('id-ID')} File 0 KB` : ''}`;
+    dashboardScopeSubinfo.textContent = `Target: ${totalEntities.toLocaleString('id-ID')} ${targetEntityName} • ${detectedTables.length} Tabel Diharapkan • ${parsedFiles.length.toLocaleString('id-ID')} File di Disk` +
+      (zeroKbFiles.length > 0 ? ` • ⚠️ ${zeroKbFiles.length.toLocaleString('id-ID')} File 0 KB` : '') +
+      (dupExcessCount > 0 ? ` • ♊ ${dupExcessCount.toLocaleString('id-ID')} Duplikat` : '');
 
     // KPI Values
     statTotalFiles.textContent = parsedFiles.length.toLocaleString('id-ID');
-    statFolderName.textContent = folderName;
+    statFolderName.textContent = dupExcessCount > 0
+      ? `${uniqueFilesCount.toLocaleString('id-ID')} unik + ${dupExcessCount.toLocaleString('id-ID')} duplikat (${folderName})`
+      : folderName;
+    statFolderName.title = dupExcessCount > 0
+      ? `${parsedFiles.length} file fisik = ${uniqueFilesCount} file unik + ${dupExcessCount} file salinan ganda (dobel download)`
+      : folderName;
     statTotalTables.textContent = detectedTables.length;
     statTablesList.textContent = detectedTables.join(', ') || '-';
     statTotalItems.textContent = totalEntities.toLocaleString('id-ID');
@@ -1954,8 +2118,9 @@
     tabCountAll.textContent = totalEntities;
     tabCountComplete.textContent = completeEntities.length;
 
-    // Render Panel File 0 KB jika ada temuan 0 KB
+    // Render Panel File 0 KB & Panel File Duplikat jika ada temuan
     renderZeroKbSection(false);
+    renderDuplicatesSection();
 
     // Render Section: Top Missing Cards
     renderTopMissingGrid(missingEntities, targetEntityName);
@@ -2532,27 +2697,48 @@
   btnCloseDeleteModal?.addEventListener('click', closeDeleteModal);
   btnCancelDeleteModal?.addEventListener('click', closeDeleteModal);
 
-  btnZeroKbDeleteDisk?.addEventListener('click', () => {
-    const targets = zeroKbFiles.filter(z => z.selected);
-    if (targets.length === 0) {
-      showToast('Centang minimal 1 file 0 KB yang ingin dihapus dari disk.', 'info');
-      return;
-    }
+  function openDeleteModal(mode, targets) {
+    pendingDeleteMode = mode;
+    pendingDeleteTargets = targets;
 
     const needsFallbackPicker = targets.some(t => !t.parentDirHandle);
 
-    if (deleteModalCount) {
+    if (deleteModalTitle) {
+      if (mode === 'duplicates') {
+        deleteModalTitle.textContent = 'Hapus Salinan File Duplikat di Disk';
+      } else if (mode === 'content_dup') {
+        deleteModalTitle.textContent = 'Hapus File Tertukar / Isi Identik di Disk';
+      } else {
+        deleteModalTitle.textContent = 'Hapus Permanen File 0 KB di Disk';
+      }
+    }
+    if (deleteModalDesc) {
+      if (mode === 'duplicates') {
+        deleteModalDesc.innerHTML = `Sistem akan menghapus <strong id="delete-modal-count" class="text-danger">${targets.length.toLocaleString('id-ID')}</strong> file <strong>salinan duplikat berlebih</strong> yang tercentang. <span style="color:#047857; font-weight:600;">1 file utama terbaik per wilayah tetap dipertahankan.</span>`;
+      } else if (mode === 'content_dup') {
+        deleteModalDesc.innerHTML = `Sistem akan menghapus <strong id="delete-modal-count" class="text-danger">${targets.length.toLocaleString('id-ID')}</strong> file yang terdeteksi <strong>isi-nya tertukar / identik</strong> dengan file lain. Disarankan mengantrekan download ulang agar file wilayah ini terunduh dengan benar.`;
+      } else {
+        deleteModalDesc.innerHTML = `Sistem akan menghapus permanen <strong id="delete-modal-count" class="text-danger">${targets.length.toLocaleString('id-ID')}</strong> file berukuran 0 KB / kosong yang tercentang dari folder di komputer Anda.`;
+      }
+    } else if (deleteModalCount) {
       deleteModalCount.textContent = targets.length.toLocaleString('id-ID');
     }
+
     if (deleteModalPreview) {
       const top5 = targets.slice(0, 5).map((t, i) => `${i + 1}. ${t.fullPath}`);
       const extra = targets.length > 5 ? `<div style="margin-top:4px; color:var(--text-muted);">...dan ${(targets.length - 5).toLocaleString('id-ID')} file lainnya</div>` : '';
       deleteModalPreview.innerHTML = top5.map(line => `<div>${escapeHtml(line)}</div>`).join('') + extra;
     }
     if (deleteModalNote) {
-      deleteModalNote.innerHTML = needsFallbackPicker
-        ? `💡 Saat Anda menekan tombol merah di bawah, Chrome akan meminta Anda memilih folder induk (<code>${escapeHtml(targets[0].rootFolder)}</code>) 1 kali untuk izin hapus.`
-        : `💡 File terpilih siap dihapus permanen dari disk. Pastikan file yang dibutuhkan sudah masuk ke antrean download terlebih dahulu.`;
+      if (needsFallbackPicker) {
+        deleteModalNote.innerHTML = `💡 Saat Anda menekan tombol merah di bawah, Chrome akan meminta Anda memilih folder induk (<code>${escapeHtml(targets[0].rootFolder)}</code>) 1 kali untuk izin hapus.`;
+      } else if (mode === 'duplicates') {
+        deleteModalNote.innerHTML = `🛡️ File utama terbaik (sehat &amp; ukuran terbesar) tidak masuk dalam daftar hapus dan akan tetap utuh di folder.`;
+      } else if (mode === 'content_dup') {
+        deleteModalNote.innerHTML = `💡 Setelah dihapus, Anda dapat menjalankan audit lagi atau mengantrekan download ulang agar seluruh wilayah terisi data yang benar.`;
+      } else {
+        deleteModalNote.innerHTML = `💡 File terpilih siap dihapus permanen dari disk. Pastikan file yang dibutuhkan sudah masuk ke antrean download terlebih dahulu.`;
+      }
     }
     if (deleteModalError) {
       deleteModalError.style.display = 'none';
@@ -2563,10 +2749,24 @@
       btnConfirmDeleteNow.textContent = '🗑️ Ya, Hapus Permanen Sekarang';
     }
     if (modalConfirmDelete) modalConfirmDelete.style.display = 'flex';
+  }
+
+  btnZeroKbDeleteDisk?.addEventListener('click', () => {
+    const targets = zeroKbFiles.filter(z => z.selected);
+    if (targets.length === 0) {
+      showToast('Centang minimal 1 file 0 KB yang ingin dihapus dari disk.', 'info');
+      return;
+    }
+    openDeleteModal('zerokb', targets);
   });
 
   btnConfirmDeleteNow?.addEventListener('click', async () => {
-    const targets = zeroKbFiles.filter(z => z.selected);
+    const targets = (pendingDeleteTargets && pendingDeleteTargets.length > 0)
+      ? pendingDeleteTargets
+      : (pendingDeleteMode === 'duplicates'
+          ? duplicateExcessFiles.filter(d => d.selected)
+          : zeroKbFiles.filter(z => z.selected));
+
     if (targets.length === 0) {
       closeDeleteModal();
       return;
@@ -2579,7 +2779,7 @@
 
     try {
       let fallbackRootHandle = null;
-      const needsFallbackPicker = targets.some(t => !t.parentDirHandle);
+      const needsFallbackPicker = targets.some(t => !t.parentDirHandle || (pendingDeleteMode === 'duplicates' && !t.keptParentDirHandle));
 
       // Panggil API Chrome langsung dari event klik tombol ini (user gesture masih aktif, tanpa confirm()!)
       if (needsFallbackPicker) {
@@ -2645,13 +2845,38 @@
           }
           if (!dirHandle || !targetFileName) continue;
 
-          // Verifikasi ulang ukuran file sebelum hapus agar tidak salah hapus file sehat
-          if (typeof dirHandle.getFileHandle === 'function') {
-            const fh = await dirHandle.getFileHandle(targetFileName);
-            const liveFile = await fh.getFile();
-            if (liveFile.size > zeroKbThreshold) {
+          if (pendingDeleteMode === 'duplicates') {
+            // Pengaman ekstra: jangan pernah hapus jika path sama dengan file utama yang disimpan
+            if (t.keptPath && t.fullPath === t.keptPath) {
               skippedMismatch++;
               continue;
+            }
+            // Verifikasi bahwa file utama (keptFile) benar-benar masih ada di disk sebelum menghapus duplikatnya
+            let keptDirHandle = t.keptParentDirHandle;
+            let keptName = t.keptFileHandleName || t.keptFileName;
+            if (!keptDirHandle && fallbackRootHandle && t.keptPath) {
+              const resolvedKept = await resolveDirForRelativePath(fallbackRootHandle, t.keptPath);
+              keptDirHandle = resolvedKept.dirHandle;
+              keptName = resolvedKept.fileName;
+            }
+            if (keptDirHandle && keptName && typeof keptDirHandle.getFileHandle === 'function') {
+              await keptDirHandle.getFileHandle(keptName);
+            }
+          } else if (pendingDeleteMode === 'content_dup') {
+            // Jangan hapus jika path ini ternyata file yang cocok (aman)
+            if (t.matchedSafePath && t.fullPath === t.matchedSafePath) {
+              skippedMismatch++;
+              continue;
+            }
+          } else {
+            // Mode 0 KB: verifikasi ulang ukuran file sebelum hapus agar tidak salah hapus file sehat
+            if (typeof dirHandle.getFileHandle === 'function') {
+              const fh = await dirHandle.getFileHandle(targetFileName);
+              const liveFile = await fh.getFile();
+              if (liveFile.size > zeroKbThreshold) {
+                skippedMismatch++;
+                continue;
+              }
             }
           }
 
@@ -2666,14 +2891,18 @@
 
       if (deletedCount > 0) {
         closeDeleteModal();
+        pendingDeleteTargets = [];
         rawSpreadsheetFiles = rawSpreadsheetFiles.filter(f => {
           const p = f.customRelativePath || f.webkitRelativePath || f.name;
           return !deletedPathSet.has(p);
         });
         rebuildScannedFoldersSummary();
         evaluateAudit();
-        const extraMsg = skippedMismatch > 0 ? ` (${skippedMismatch} dilewati karena ukurannya sudah > batas)` : '';
-        showToast(`🗑️ Berhasil menghapus ${deletedCount.toLocaleString('id-ID')} file 0 KB dari disk!${extraMsg}`, 'success');
+        const itemLabel = pendingDeleteMode === 'duplicates'
+          ? 'salinan duplikat'
+          : (pendingDeleteMode === 'content_dup' ? 'file isi tertukar' : 'file 0 KB');
+        const extraMsg = skippedMismatch > 0 ? ` (${skippedMismatch} dilewati demi keamanan)` : '';
+        showToast(`🗑️ Berhasil menghapus ${deletedCount.toLocaleString('id-ID')} ${itemLabel} dari disk!${extraMsg}`, 'success');
       } else {
         const errDetail = lastErrorMsg
           ? `Gagal menghapus file: ${lastErrorMsg}. Jika folder berada di area sistem/iCloud/Downloads yang dibatasi Chrome, coba pilih subfoldernya langsung atau pindahkan folder ke lokasi lain.`
@@ -2709,6 +2938,746 @@
       return;
     }
     openRetryModal(retryItems, 'zerokb');
+  });
+
+  // ── 6C. Render & Interaksi Panel File Duplikat / Dobel Download ─
+  function renderDuplicatesSection() {
+    if (!sectionDuplicates) return;
+
+    if (duplicateExcessFiles.length === 0) {
+      sectionDuplicates.style.display = 'none';
+      return;
+    }
+
+    sectionDuplicates.style.display = 'block';
+    if (dupSectionTitle) {
+      dupSectionTitle.textContent = `♊ Deteksi File Duplikat / Dobel Download (${duplicateGroups.length} Wilayah/Tabel)`;
+    }
+    if (dupBadgeCount) {
+      dupBadgeCount.textContent = `${duplicateExcessFiles.length.toLocaleString('id-ID')} Salinan Berlebih`;
+    }
+
+    if (selectDupKab) {
+      const kabSet = new Set(duplicateExcessFiles.map(d => formatTitle(d.pf.kab)).filter(Boolean));
+      const sortedKabs = Array.from(kabSet).sort((a, b) => a.localeCompare(b));
+      const prevKab = dupFilterKab;
+      selectDupKab.innerHTML = '<option value="">Semua Kabupaten</option>' +
+        sortedKabs.map(k => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join('');
+      if (sortedKabs.includes(prevKab)) selectDupKab.value = prevKab;
+      else dupFilterKab = '';
+    }
+
+    if (selectDupTable) {
+      const tblSet = new Set(duplicateExcessFiles.map(d => d.pf.tableName).filter(Boolean));
+      const sortedTbls = Array.from(tblSet).sort(naturalSortTables);
+      const prevTbl = dupFilterTable;
+      selectDupTable.innerHTML = '<option value="">Semua Tabel</option>' +
+        sortedTbls.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
+      if (sortedTbls.includes(prevTbl)) selectDupTable.value = prevTbl;
+      else dupFilterTable = '';
+    }
+
+    renderDuplicatesTable();
+  }
+
+  function getFilteredDuplicateFiles() {
+    return duplicateExcessFiles.filter(d => {
+      if (dupFilterKab && formatTitle(d.pf.kab) !== dupFilterKab) return false;
+      if (dupFilterTable && d.pf.tableName !== dupFilterTable) return false;
+      if (dupSearchQuery) {
+        const hay = `${d.fileName} ${d.fullPath} ${d.keptFileName} ${d.keptPath} ${d.pf.kab} ${d.pf.kec} ${d.pf.desa} ${d.pf.tableName}`.toLowerCase();
+        if (!hay.includes(dupSearchQuery)) return false;
+      }
+      return true;
+    });
+  }
+
+  function updateDupSelectionCounters() {
+    const selectedDups = duplicateExcessFiles.filter(d => d.selected);
+    const filtered = getFilteredDuplicateFiles();
+    const allFilteredSelected = filtered.length > 0 && filtered.every(d => d.selected);
+
+    if (dupSelectAll) {
+      dupSelectAll.checked = allFilteredSelected;
+      dupSelectAll.indeterminate = !allFilteredSelected && filtered.some(d => d.selected);
+    }
+    if (dupSelectedCount) {
+      dupSelectedCount.textContent = selectedDups.length.toLocaleString('id-ID');
+    }
+    if (btnDupDeleteDisk) {
+      btnDupDeleteDisk.disabled = selectedDups.length === 0;
+      btnDupDeleteDisk.textContent = `🗑️ Hapus ${selectedDups.length.toLocaleString('id-ID')} Salinan Duplikat di Disk`;
+    }
+  }
+
+  function renderDuplicatesTable() {
+    if (!dupTbody) return;
+    const filtered = getFilteredDuplicateFiles();
+
+    if (dupTableInfo) {
+      dupTableInfo.textContent = `Menampilkan ${filtered.length.toLocaleString('id-ID')} dari ${duplicateExcessFiles.length.toLocaleString('id-ID')} salinan duplikat (${duplicateGroups.length} grup)`;
+    }
+
+    if (filtered.length === 0) {
+      dupTbody.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 30px; color: var(--text-muted);">
+        Tidak ada file duplikat yang cocok dengan filter / pencarian ini.
+      </td></tr>`;
+      updateDupSelectionCounters();
+      return;
+    }
+
+    dupTbody.innerHTML = filtered.map((d, idx) => {
+      const pf = d.pf;
+      const kabText = formatTitle(pf.kab) || '-';
+      const kecText = formatTitle(pf.kec) || '';
+      const desaText = formatTitle(pf.desa) || '';
+      let wilayahHtml = `<strong>${escapeHtml(kabText)}</strong>`;
+      if (pf.fileLevel === 'desa') {
+        wilayahHtml = `<strong>${escapeHtml(desaText || '-')}</strong><div style="font-size:11px; color:var(--text-secondary);">Kec. ${escapeHtml(kecText || '-')} • ${escapeHtml(kabText)}</div>`;
+      } else if (pf.fileLevel === 'kec') {
+        wilayahHtml = `<strong>${escapeHtml(kecText || '-')}</strong><div style="font-size:11px; color:var(--text-secondary);">${escapeHtml(kabText)}</div>`;
+      }
+      const periodInfo = [pf.periode, pf.tahun && pf.tahun !== pf.periode ? pf.tahun : '', pf.tipe].filter(Boolean).join(' • ');
+
+      return `<tr>
+        <td class="cell-center">
+          <input type="checkbox" class="dup-row-check" data-id="${escapeHtml(d.id)}" ${d.selected ? 'checked' : ''} style="width:15px; height:15px; accent-color:#4F46E5; cursor:pointer;">
+        </td>
+        <td class="cell-center" style="color:var(--text-muted); font-size:11px;">${idx + 1}</td>
+        <td>
+          <div class="zerokb-file-name">${escapeHtml(d.fileName)}</div>
+          <div class="zerokb-file-path" title="${escapeHtml(d.fullPath)}">📁 ${escapeHtml(d.fullPath)}</div>
+        </td>
+        <td class="cell-center"><span style="font-family:'JetBrains Mono', monospace; font-size:11px; font-weight:600; color:var(--text-secondary);">${formatFileSize(d.size)}</span></td>
+        <td>${wilayahHtml}</td>
+        <td>
+          <div style="font-weight:700; color:var(--primary); font-size:12px;">${escapeHtml(pf.tableName || '-')}</div>
+          <div style="font-size:11px; color:var(--text-muted);">${escapeHtml(periodInfo || '-')}</div>
+        </td>
+        <td>
+          <div class="dup-kept-ref">
+            <strong>✅ ${escapeHtml(d.keptFileName)}</strong> (${formatFileSize(d.keptSize)})
+            <div style="font-size:10px; opacity:0.85; margin-top:2px;">📁 ${escapeHtml(d.keptPath)}</div>
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
+
+    dupTbody.querySelectorAll('.dup-row-check').forEach(chk => {
+      chk.addEventListener('change', (e) => {
+        const id = e.target.getAttribute('data-id');
+        const target = duplicateExcessFiles.find(d => d.id === id);
+        if (target) target.selected = e.target.checked;
+        updateDupSelectionCounters();
+      });
+    });
+
+    updateDupSelectionCounters();
+  }
+
+  dupSelectAll?.addEventListener('change', (e) => {
+    const checked = e.target.checked;
+    getFilteredDuplicateFiles().forEach(d => { d.selected = checked; });
+    renderDuplicatesTable();
+  });
+
+  inputDupSearch?.addEventListener('input', (e) => {
+    dupSearchQuery = e.target.value.trim().toLowerCase();
+    renderDuplicatesTable();
+  });
+
+  selectDupKab?.addEventListener('change', (e) => {
+    dupFilterKab = e.target.value;
+    renderDuplicatesTable();
+  });
+
+  selectDupTable?.addEventListener('change', (e) => {
+    dupFilterTable = e.target.value;
+    renderDuplicatesTable();
+  });
+
+  btnDupCopy?.addEventListener('click', () => {
+    const list = getFilteredDuplicateFiles();
+    if (list.length === 0) {
+      showToast('Tidak ada file duplikat untuk disalin.', 'info');
+      return;
+    }
+    const lines = list.map((d, i) =>
+      `${i + 1}. [DUPLIKAT ${formatFileSize(d.size)}] ${d.fullPath}  -->  (Disimpan: ${d.keptPath})`
+    );
+    const text = `Daftar ${list.length} Salinan File Duplikat (${duplicateGroups.length} grup):\n` + lines.join('\n');
+    navigator.clipboard.writeText(text).then(() => {
+      showToast(`${list.length} daftar file duplikat berhasil disalin ke clipboard!`, 'success');
+    });
+  });
+
+  btnDupDeleteDisk?.addEventListener('click', () => {
+    const targets = duplicateExcessFiles.filter(d => d.selected);
+    if (targets.length === 0) {
+      showToast('Centang minimal 1 salinan duplikat yang ingin dihapus.', 'info');
+      return;
+    }
+    openDeleteModal('duplicates', targets);
+  });
+
+  // ── 6D. Cek Isi File Identik (Nama Beda, Isi Sama / Tertukar) ──
+  function parseZipCentralDirectory(u8) {
+    if (!u8 || u8.length < 22) return null;
+    // Cari End of Central Directory signature PK\x05\x06 (0x06054b50)
+    const minOff = Math.max(0, u8.length - 65557);
+    let eocdPos = -1;
+    for (let i = u8.length - 22; i >= minOff; i--) {
+      if (u8[i] === 0x50 && u8[i + 1] === 0x4b && u8[i + 2] === 0x05 && u8[i + 3] === 0x06) {
+        eocdPos = i;
+        break;
+      }
+    }
+    if (eocdPos === -1) return null;
+
+    const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    const entryCount = view.getUint16(eocdPos + 10, true);
+    const cdSize = view.getUint32(eocdPos + 12, true);
+    const cdOffsetAbs = view.getUint32(eocdPos + 16, true);
+    // Offset relative to this slice (because u8 may be tail slice OR full buffer)
+    const cdRelPos = eocdPos - cdSize;
+    if (cdRelPos < 0 || cdRelPos + cdSize > eocdPos) return null;
+
+    const decoder = new TextDecoder('utf-8', { fatal: false });
+    const entries = [];
+    let pos = cdRelPos;
+    for (let i = 0; i < entryCount && pos + 46 <= eocdPos; i++) {
+      if (view.getUint32(pos, true) !== 0x02014b50) break;
+      const compMethod = view.getUint16(pos + 10, true);
+      const crc32 = view.getUint32(pos + 16, true).toString(16).padStart(8, '0');
+      const compSize = view.getUint32(pos + 20, true);
+      const uncompSize = view.getUint32(pos + 24, true);
+      const nameLen = view.getUint16(pos + 28, true);
+      const extraLen = view.getUint16(pos + 30, true);
+      const commLen = view.getUint16(pos + 32, true);
+      const localHeaderOffset = view.getUint32(pos + 42, true);
+      const nameBytes = u8.subarray(pos + 46, pos + 46 + nameLen);
+      const name = decoder.decode(nameBytes);
+      entries.push({ name, compMethod, crc32, compSize, uncompSize, localHeaderOffset });
+      pos += 46 + nameLen + extraLen + commLen;
+    }
+    return { cdOffsetAbs, entries };
+  }
+
+  async function computeFileContentFingerprint(file) {
+    if (!file || typeof file.slice !== 'function' || typeof file.size !== 'number') return '';
+    try {
+      const headBuf = await file.slice(0, 4).arrayBuffer();
+      const h = new Uint8Array(headBuf);
+      const isZip = (h.length >= 4 && h[0] === 0x50 && h[1] === 0x4b && h[2] === 0x03 && h[3] === 0x04);
+
+      if (isZip) {
+        // Baca maks 65 KB terakhir untuk mengekstrak Central Directory ZIP tanpa dekompresi
+        const tailLen = Math.min(file.size, 65558);
+        const tailBuf = await file.slice(file.size - tailLen, file.size).arrayBuffer();
+        let parsed = parseZipCentralDirectory(new Uint8Array(tailBuf));
+
+        // Jika Central Directory lebih besar dari 65 KB, baca penuh sebagai fallback
+        if (!parsed && file.size > tailLen && file.size <= 25 * 1024 * 1024) {
+          const fullBuf = await file.arrayBuffer();
+          parsed = parseZipCentralDirectory(new Uint8Array(fullBuf));
+        }
+
+        if (parsed && parsed.entries.length > 0) {
+          // Hanya gunakan entri isi tabel Excel (abaikan docProps/core.xml yang berisi timestamp export!)
+          const dataEntries = parsed.entries
+            .filter(e => /^xl\/(worksheets\/.*\.xml|sharedStrings\.xml)$/i.test(e.name))
+            .sort((a, b) => a.name.localeCompare(b.name));
+
+          const targetEntries = dataEntries.length > 0
+            ? dataEntries
+            : parsed.entries.filter(e => !/^docProps\//i.test(e.name)).sort((a, b) => a.name.localeCompare(b.name));
+
+          if (targetEntries.length > 0) {
+            return 'XLSX|' + targetEntries.map(e => `${e.name}:${e.crc32}:${e.uncompSize}`).join('|');
+          }
+        }
+      }
+
+      // Non-ZIP (.xls HTML/BIFF atau .csv): hitung SHA-256 isi file
+      if (file.size <= 25 * 1024 * 1024 && globalThis.crypto && globalThis.crypto.subtle) {
+        const buf = await file.arrayBuffer();
+        const digest = await globalThis.crypto.subtle.digest('SHA-256', buf);
+        const bytes = new Uint8Array(digest);
+        let hex = '';
+        for (let i = 0; i < bytes.length; i++) {
+          hex += bytes[i].toString(16).padStart(2, '0');
+        }
+        return `RAW|${file.size}|${hex}`;
+      }
+    } catch (err) {
+      console.warn('[Audit] Gagal menghitung sidik jari file:', file.name, err);
+    }
+    return '';
+  }
+
+  async function inflateRawStream(u8) {
+    if (typeof DecompressionStream !== 'function') return null;
+    const ds = new DecompressionStream('deflate-raw');
+    const writer = ds.writable.getWriter();
+    writer.write(u8);
+    writer.close();
+    const reader = ds.readable.getReader();
+    const chunks = [];
+    let totalLen = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        totalLen += value.length;
+        if (totalLen > 512 * 1024) {
+          reader.cancel().catch(() => {});
+          break;
+        }
+      }
+    }
+    const out = new Uint8Array(totalLen);
+    let off = 0;
+    for (const c of chunks) {
+      out.set(c, off);
+      off += c.length;
+    }
+    return out;
+  }
+
+  function decodeXmlEntities(str) {
+    return String(str || '')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
+  }
+
+  async function extractExcelInnerText(file) {
+    try {
+      const headBuf = await file.slice(0, 4).arrayBuffer();
+      const h = new Uint8Array(headBuf);
+      const isZip = (h.length >= 4 && h[0] === 0x50 && h[1] === 0x4b && h[2] === 0x03 && h[3] === 0x04);
+      const decoder = new TextDecoder('utf-8', { fatal: false });
+
+      if (isZip) {
+        const tailLen = Math.min(file.size, 65558);
+        const tailBuf = await file.slice(file.size - tailLen, file.size).arrayBuffer();
+        let parsed = parseZipCentralDirectory(new Uint8Array(tailBuf));
+        if (!parsed && file.size > tailLen && file.size <= 25 * 1024 * 1024) {
+          const fullBuf = await file.arrayBuffer();
+          parsed = parseZipCentralDirectory(new Uint8Array(fullBuf));
+        }
+        if (!parsed) return '';
+
+        const xmlTargets = parsed.entries.filter(e =>
+          /^xl\/(sharedStrings\.xml|worksheets\/sheet1\.xml)$/i.test(e.name)
+        );
+        const texts = [];
+
+        for (const ent of xmlTargets) {
+          if (ent.compSize <= 0 || ent.compSize > 2 * 1024 * 1024) continue;
+          const lhBuf = await file.slice(ent.localHeaderOffset, ent.localHeaderOffset + 30).arrayBuffer();
+          if (lhBuf.byteLength < 30) continue;
+          const lhView = new DataView(lhBuf);
+          if (lhView.getUint32(0, true) !== 0x04034b50) continue;
+          const fnLen = lhView.getUint16(26, true);
+          const exLen = lhView.getUint16(28, true);
+          const dataStart = ent.localHeaderOffset + 30 + fnLen + exLen;
+          const compBuf = await file.slice(dataStart, dataStart + ent.compSize).arrayBuffer();
+          const compU8 = new Uint8Array(compBuf);
+
+          let rawU8 = null;
+          if (ent.compMethod === 0) {
+            rawU8 = compU8;
+          } else if (ent.compMethod === 8) {
+            rawU8 = await inflateRawStream(compU8).catch(() => null);
+          }
+          if (!rawU8) continue;
+
+          const xmlStr = decoder.decode(rawU8.subarray(0, 180 * 1024));
+          // Ambil nilai teks di dalam tag <t> (sharedStrings / inlineStr) atau fallback strip XML tags
+          const tMatches = [];
+          const tRegex = /<t[^>]*>([\s\S]*?)<\/t>/gi;
+          let tm;
+          while ((tm = tRegex.exec(xmlStr)) !== null && tMatches.length < 400) {
+            const val = decodeXmlEntities(tm[1]).trim();
+            if (val) tMatches.push(val);
+          }
+          if (tMatches.length > 0) {
+            texts.push(tMatches.join(' '));
+          } else {
+            const stripped = decodeXmlEntities(xmlStr.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')).trim();
+            if (stripped) texts.push(stripped.slice(0, 4000));
+          }
+        }
+        return texts.join(' ').replace(/\s+/g, ' ').trim();
+      }
+
+      // Non-ZIP (.xls HTML/XML atau .csv)
+      const sliceBuf = await file.slice(0, Math.min(file.size, 150 * 1024)).arrayBuffer();
+      const rawText = decoder.decode(new Uint8Array(sliceBuf));
+      return decodeXmlEntities(rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')).trim();
+    } catch (err) {
+      console.warn('[Audit] Gagal ekstrak teks isi Excel:', file?.name, err);
+      return '';
+    }
+  }
+
+  function getEntityTargetNameForMatch(pf) {
+    if (pf.fileLevel === 'desa' && pf.desa) return cleanKey(pf.desa);
+    if (pf.fileLevel === 'kec' && pf.kec) return cleanKey(pf.kec);
+    if (pf.fileLevel === 'kab' && pf.kab) return cleanKey(pf.kab);
+    return cleanKey(pf.kec || pf.desa || pf.kab || '');
+  }
+
+  async function runContentAuditAsync() {
+    const myRunId = ++contentAuditRunId;
+    const healthyFiles = parsedFiles.filter(pf => !pf.isZeroKb && pf.file && pf.file.size > zeroKbThreshold);
+
+    if (healthyFiles.length < 2) {
+      if (btnContentAuditStatus) {
+        btnContentAuditStatus.classList.remove('has-findings');
+        btnContentAuditStatus.textContent = '✅ Isi File Aman';
+      }
+      return;
+    }
+
+    if (btnContentAuditStatus) {
+      btnContentAuditStatus.classList.remove('has-findings');
+      btnContentAuditStatus.textContent = `🔬 Cek isi: 0/${healthyFiles.length.toLocaleString('id-ID')}`;
+    }
+
+    const hashBuckets = new Map();
+    const BATCH_SIZE = 40;
+
+    for (let i = 0; i < healthyFiles.length; i += BATCH_SIZE) {
+      if (myRunId !== contentAuditRunId) return; // Dibatalkan karena scan baru
+      const batch = healthyFiles.slice(i, i + BATCH_SIZE);
+      const hashes = await Promise.all(batch.map(pf => computeFileContentFingerprint(pf.file)));
+      if (myRunId !== contentAuditRunId) return;
+
+      batch.forEach((pf, idx) => {
+        const hash = hashes[idx];
+        if (!hash) return;
+        pf.contentHash = hash;
+        if (!hashBuckets.has(hash)) hashBuckets.set(hash, []);
+        hashBuckets.get(hash).push(pf);
+      });
+
+      if (btnContentAuditStatus) {
+        const done = Math.min(i + BATCH_SIZE, healthyFiles.length);
+        btnContentAuditStatus.textContent = `🔬 Cek isi: ${done.toLocaleString('id-ID')}/${healthyFiles.length.toLocaleString('id-ID')}`;
+      }
+      await new Promise(r => setTimeout(r, 0));
+    }
+
+    if (myRunId !== contentAuditRunId) return;
+
+    // Cari grup yang punya >= 2 wilayah berbeda (nama beda, isi sama!)
+    const candidateGroups = [];
+    for (const [hash, files] of hashBuckets.entries()) {
+      if (files.length < 2) continue;
+      const distinctSigs = new Set(files.map(f => f.signature));
+      if (distinctSigs.size < 2) continue; // Kalau namanya sama, sudah ditangani panel Duplikat
+      candidateGroups.push({ hash, files });
+    }
+
+    const builtGroups = [];
+    const builtItems = [];
+    const nextSwappedPaths = new Set();
+
+    let groupCounter = 0;
+    let itemCounter = 0;
+
+    for (const cg of candidateGroups) {
+      if (myRunId !== contentAuditRunId) return;
+      groupCounter++;
+
+      // Ekstrak isi teks dari 1 contoh file (karena seluruh file di grup isinya identik!)
+      let innerText = '';
+      for (const pf of cg.files) {
+        innerText = await extractExcelInnerText(pf.file);
+        if (innerText) break;
+      }
+      if (myRunId !== contentAuditRunId) return;
+
+      const innerKey = cleanKey(innerText);
+      const snippet = innerText ? innerText.slice(0, 140) + (innerText.length > 140 ? '…' : '') : '';
+
+      // Cek file mana yang namanya cocok dengan teks di dalam Excel
+      const matchFlags = cg.files.map(pf => {
+        const targetKey = getEntityTargetNameForMatch(pf);
+        return Boolean(targetKey && targetKey.length >= 3 && innerKey && innerKey.includes(targetKey));
+      });
+      const anyMatched = matchFlags.some(Boolean);
+      const matchedFile = anyMatched ? cg.files[matchFlags.indexOf(true)] : null;
+      const matchedSafePath = matchedFile ? matchedFile.fullPath : '';
+      const matchedEntityLabel = matchedFile
+        ? formatTitle(matchedFile.desa || matchedFile.kec || matchedFile.kab || matchedFile.fileName)
+        : '';
+
+      const groupItems = cg.files.map((pf, idx) => {
+        let status = 'suspect';
+        let selected = false;
+
+        if (anyMatched) {
+          if (matchFlags[idx]) {
+            status = 'matched';
+            selected = false;
+          } else {
+            status = 'swapped';
+            selected = true;
+            nextSwappedPaths.add(pf.fullPath);
+          }
+        } else {
+          if (idx === 0) {
+            status = 'suspect_keep';
+            selected = false;
+          } else {
+            status = 'suspect';
+            selected = true;
+            nextSwappedPaths.add(pf.fullPath);
+          }
+        }
+
+        const entry = {
+          id: `cdup_${itemCounter++}`,
+          groupId: groupCounter,
+          pf,
+          file: pf.file,
+          size: pf.size,
+          fileName: pf.fileName,
+          fullPath: pf.fullPath,
+          rootFolder: pf.rootFolder,
+          status,
+          matchedEntityLabel,
+          matchedSafePath,
+          snippet,
+          selected,
+          parentDirHandle: pf.file.parentDirHandle || null,
+          rootDirHandle: pf.file.rootDirHandle || null,
+          fileHandleName: pf.file.fileHandleName || pf.fileName
+        };
+        builtItems.push(entry);
+        return entry;
+      });
+
+      builtGroups.push({
+        groupId: groupCounter,
+        hash: cg.hash,
+        matchedEntityLabel,
+        snippet,
+        items: groupItems
+      });
+    }
+
+    if (myRunId !== contentAuditRunId) return;
+
+    contentDupGroups = builtGroups;
+    contentDupItems = builtItems;
+    swappedPathSet = nextSwappedPaths;
+
+    const swappedCount = contentDupItems.filter(it => it.status === 'swapped' || it.status === 'suspect').length;
+
+    if (btnContentAuditStatus) {
+      if (swappedCount > 0) {
+        btnContentAuditStatus.classList.add('has-findings');
+        btnContentAuditStatus.textContent = `⚠️ ${swappedCount.toLocaleString('id-ID')} Isi File Sama ↓`;
+        btnContentAuditStatus.title = `Ditemukan ${builtGroups.length} grup file beda nama tapi isi sama persis (${swappedCount} file tertukar/perlu unduh ulang) — klik untuk melihat!`;
+      } else {
+        btnContentAuditStatus.classList.remove('has-findings');
+        btnContentAuditStatus.textContent = `✅ Isi ${healthyFiles.length.toLocaleString('id-ID')} File Unik`;
+        btnContentAuditStatus.title = `Seluruh ${healthyFiles.length} file sehat sudah diperiksa isinya dan tidak ada file tertukar.`;
+      }
+    }
+
+    renderContentDuplicatesSection();
+    if (swappedCount > 0) {
+      renderMatrixTable();
+      showToast(`🔬 Perhatian: ditemukan ${builtGroups.length} grup file nama beda tapi isi sama persis (${swappedCount} file tertukar)!`, 'info');
+    }
+  }
+
+  btnContentAuditStatus?.addEventListener('click', () => {
+    if (sectionContentDuplicates && sectionContentDuplicates.style.display !== 'none') {
+      sectionContentDuplicates.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (contentDupGroups.length === 0) {
+      showToast('Semua file memiliki isi yang unik — tidak ditemukan file nama beda tapi isi sama!', 'success');
+    }
+  });
+
+  function renderContentDuplicatesSection() {
+    if (!sectionContentDuplicates) return;
+    if (contentDupGroups.length === 0) {
+      sectionContentDuplicates.style.display = 'none';
+      return;
+    }
+
+    sectionContentDuplicates.style.display = 'block';
+    const swappedCount = contentDupItems.filter(it => it.status === 'swapped' || it.status === 'suspect').length;
+    if (contentDupTitle) {
+      contentDupTitle.textContent = `🔬 Deteksi Nama Beda Tapi Isi Excel Sama (${contentDupGroups.length} Grup)`;
+    }
+    if (contentDupBadge) {
+      contentDupBadge.textContent = `${swappedCount.toLocaleString('id-ID')} File Tertukar`;
+    }
+
+    renderContentDuplicatesTable();
+  }
+
+  function updateContentDupCounters() {
+    const selectedItems = contentDupItems.filter(it => it.selected);
+    const selectableItems = contentDupItems.filter(it => it.status !== 'matched');
+    const allSelected = selectableItems.length > 0 && selectableItems.every(it => it.selected);
+
+    if (contentDupSelectAll) {
+      contentDupSelectAll.checked = allSelected;
+      contentDupSelectAll.indeterminate = !allSelected && selectedItems.length > 0;
+    }
+    if (contentDupSelectedCount) {
+      contentDupSelectedCount.textContent = selectedItems.length.toLocaleString('id-ID');
+    }
+    if (btnContentDupDelete) {
+      btnContentDupDelete.disabled = selectedItems.length === 0;
+      btnContentDupDelete.textContent = `🗑️ Hapus ${selectedItems.length.toLocaleString('id-ID')} File Tertukar di Disk`;
+    }
+    if (btnContentDupQueue) {
+      btnContentDupQueue.disabled = selectedItems.length === 0;
+      btnContentDupQueue.textContent = `⚡ Antrekan Download Ulang (${selectedItems.length.toLocaleString('id-ID')})`;
+    }
+  }
+
+  function renderContentDuplicatesTable() {
+    if (!contentDupTbody) return;
+
+    if (contentDupTableInfo) {
+      contentDupTableInfo.textContent = `Menampilkan ${contentDupItems.length.toLocaleString('id-ID')} file dalam ${contentDupGroups.length} grup isi identik`;
+    }
+
+    contentDupTbody.innerHTML = contentDupItems.map(it => {
+      const pf = it.pf;
+      const kabText = formatTitle(pf.kab) || '-';
+      const kecText = formatTitle(pf.kec) || '';
+      const desaText = formatTitle(pf.desa) || '';
+      let wilayahHtml = `<strong>${escapeHtml(kabText)}</strong>`;
+      if (pf.fileLevel === 'desa') {
+        wilayahHtml = `<strong>${escapeHtml(desaText || '-')}</strong><div style="font-size:11px; color:var(--text-secondary);">Kec. ${escapeHtml(kecText || '-')} • ${escapeHtml(kabText)}</div>`;
+      } else if (pf.fileLevel === 'kec') {
+        wilayahHtml = `<strong>${escapeHtml(kecText || '-')}</strong><div style="font-size:11px; color:var(--text-secondary);">${escapeHtml(kabText)}</div>`;
+      }
+
+      const periodInfo = [pf.periode, pf.tahun && pf.tahun !== pf.periode ? pf.tahun : '', pf.tipe].filter(Boolean).join(' • ');
+
+      let analysisHtml = '';
+      if (it.status === 'matched') {
+        analysisHtml = `<span class="badge-content-ok">✅ Isi Cocok (Benar)</span>`;
+      } else if (it.status === 'swapped') {
+        analysisHtml = `<span class="badge-content-swapped">🔴 Isi Tertukar (Isi milik ${escapeHtml(it.matchedEntityLabel)})</span>`;
+      } else if (it.status === 'suspect_keep') {
+        analysisHtml = `<span class="badge-content-suspect">⚠️ Isi Identik (Contoh Utama)</span>`;
+      } else {
+        analysisHtml = `<span class="badge-content-suspect">⚠️ Isi Identik (Perlu Cek / Unduh)</span>`;
+      }
+      if (it.snippet) {
+        analysisHtml += `<div class="content-snippet" title="${escapeHtml(it.snippet)}">📄 ${escapeHtml(it.snippet)}</div>`;
+      }
+
+      return `<tr class="${it.status === 'swapped' ? 'row-incomplete' : ''}">
+        <td class="cell-center">
+          <input type="checkbox" class="content-dup-check" data-id="${escapeHtml(it.id)}" ${it.selected ? 'checked' : ''} style="width:15px; height:15px; accent-color:#E11D48; cursor:pointer;">
+        </td>
+        <td class="cell-center"><span class="content-group-pill">Grup #${it.groupId}</span></td>
+        <td>
+          <div class="zerokb-file-name">${escapeHtml(it.fileName)}</div>
+          <div class="zerokb-file-path" title="${escapeHtml(it.fullPath)}">📁 ${escapeHtml(it.fullPath)}</div>
+        </td>
+        <td class="cell-center"><span style="font-family:'JetBrains Mono', monospace; font-size:11px; font-weight:600; color:var(--text-secondary);">${formatFileSize(it.size)}</span></td>
+        <td>${wilayahHtml}</td>
+        <td>
+          <div style="font-weight:700; color:var(--primary); font-size:12px;">${escapeHtml(pf.tableName || '-')}</div>
+          <div style="font-size:11px; color:var(--text-muted);">${escapeHtml(periodInfo || '-')}</div>
+        </td>
+        <td>${analysisHtml}</td>
+      </tr>`;
+    }).join('');
+
+    contentDupTbody.querySelectorAll('.content-dup-check').forEach(chk => {
+      chk.addEventListener('change', (e) => {
+        const id = e.target.getAttribute('data-id');
+        const target = contentDupItems.find(it => it.id === id);
+        if (target) target.selected = e.target.checked;
+        updateContentDupCounters();
+      });
+    });
+
+    updateContentDupCounters();
+  }
+
+  contentDupSelectAll?.addEventListener('change', (e) => {
+    const checked = e.target.checked;
+    contentDupItems.forEach(it => {
+      if (checked) {
+        // Saat "Pilih Semua", hanya centang yang tertukar/suspect (jangan centang yang Isi Cocok!)
+        it.selected = (it.status !== 'matched' && it.status !== 'suspect_keep');
+      } else {
+        it.selected = false;
+      }
+    });
+    renderContentDuplicatesTable();
+  });
+
+  btnContentDupCopy?.addEventListener('click', () => {
+    if (contentDupItems.length === 0) return;
+    const lines = contentDupItems.map((it, i) =>
+      `${i + 1}. [Grup #${it.groupId} | ${it.status.toUpperCase()}] ${it.fullPath}${it.matchedEntityLabel ? ` (Isi cocok milik: ${it.matchedEntityLabel})` : ''}`
+    );
+    const text = `Daftar File Nama Beda Tapi Isi Excel Sama (${contentDupGroups.length} grup):\n` + lines.join('\n');
+    navigator.clipboard.writeText(text).then(() => {
+      showToast('Daftar file isi identik berhasil disalin ke clipboard!', 'success');
+    });
+  });
+
+  btnContentDupDelete?.addEventListener('click', () => {
+    const targets = contentDupItems.filter(it => it.selected);
+    if (targets.length === 0) {
+      showToast('Centang minimal 1 file tertukar yang ingin dihapus.', 'info');
+      return;
+    }
+    openDeleteModal('content_dup', targets);
+  });
+
+  btnContentDupQueue?.addEventListener('click', () => {
+    const selected = contentDupItems.filter(it => it.selected);
+    if (selected.length === 0) {
+      showToast('Centang minimal 1 file tertukar yang ingin diunduh ulang.', 'info');
+      return;
+    }
+    const items = selected.map(it => {
+      const pf = it.pf;
+      return {
+        code: pf.desaCode || pf.kecCode || pf.kabCode || pf.locationCode || '',
+        kab: formatTitle(pf.kab || ''),
+        kabCode: pf.kabCode || '',
+        kec: formatTitle(pf.kec || ''),
+        kecCode: pf.kecCode || '',
+        desa: formatTitle(pf.desa || ''),
+        desaCode: pf.desaCode || '',
+        tableName: normalizeTableName(pf.tableName || '') || pf.tableName || 'Tabel1',
+        fileLevel: pf.fileLevel || 'kec',
+        periode: pf.periode || detectedPeriode || '',
+        tahun: pf.tahun || detectedTahun || '',
+        tipe: pf.tipe || detectedTipe || 'dallap',
+        jenisLaporan: pf.jenisLaporan || '',
+        sasaran: pf.sasaran || '',
+        isZeroKb: false,
+        isContentSwapped: true,
+        sourceFileName: it.fileName
+      };
+    });
+    openRetryModal(items, 'content_dup');
   });
 
   // ── 7. Render Top Missing Grid & Breakdown Insight ───────
@@ -3042,6 +4011,14 @@
           tbodyHtml += `<td class="cell-center">
             <span class="status-zerokb" title="File 0 KB / Rusak: ${escapeHtml(fileObj.name)} (${formatFileSize(fileObj.size)}) — ${escapeHtml(fileObj.path)}">⚠️ 0 KB</span>
           </td>`;
+        } else if (fileObj && swappedPathSet.has(fileObj.path)) {
+          tbodyHtml += `<td class="cell-center">
+            <span class="status-content-dup" title="Nama beda tapi isi file identik dengan wilayah lain! Cek panel 'Deteksi Nama Beda Tapi Isi Excel Sama'.">⚠️ Isi Sama</span>
+          </td>`;
+        } else if (fileObj && fileObj.fileCount > 1) {
+          tbodyHtml += `<td class="cell-center">
+            <span class="status-dup" title="Dobel download (${fileObj.fileCount} file untuk wilayah &amp; tabel ini): ${(fileObj.duplicatePaths || [fileObj.path]).map(p => escapeHtml(p)).join(' | ')}">✅ ×${fileObj.fileCount}</span>
+          </td>`;
         } else if (fileObj) {
           tbodyHtml += `<td class="cell-center">
             <span class="status-ok" title="Ada: ${escapeHtml(fileObj.name)} (${formatFileSize(fileObj.size)}) — ${escapeHtml(fileObj.path)}">✅</span>
@@ -3103,6 +4080,9 @@
     report += `📁 Folder             : ${folderName}\n`;
     report += `🎯 Mode Audit         : ${dashboardScopeBadge.textContent}\n`;
     report += `📄 Total File Fisik   : ${parsedFiles.length.toLocaleString('id-ID')} file\n`;
+    if (duplicateExcessFiles.length > 0) {
+      report += `♊ File Duplikat      : ${duplicateExcessFiles.length.toLocaleString('id-ID')} salinan berlebih (${duplicateGroups.length} grup)\n`;
+    }
     report += `🩹 File 0 KB / Kosong : ${zeroKbFiles.length.toLocaleString('id-ID')} file\n`;
     report += `📊 Total Tabel        : ${detectedTables.length} (${detectedTables.join(', ')})\n`;
     report += `🗺️ Total Target       : ${totalEntities}\n`;
@@ -3364,6 +4344,8 @@
         modalRetryTitle.textContent = 'Masukkan File 0 KB ke Antrean Download Ulang';
       } else if (source === 'coverage') {
         modalRetryTitle.textContent = 'Lengkapi Semua Wilayah (File 0 KB + Belum Ada)';
+      } else if (source === 'content_dup') {
+        modalRetryTitle.textContent = 'Download Ulang File Tertukar / Isi Identik';
       } else {
         modalRetryTitle.textContent = 'Masukkan File Kurang / 0 KB ke Antrean Download';
       }
@@ -3374,6 +4356,8 @@
         modalRetryDesc.innerHTML = `Sistem akan memasukkan <strong id="modal-total-missing-files" class="text-danger">${items.length}</strong> file <strong>0 KB / kosong (unik, tanpa duplikat)</strong> dari <strong id="modal-total-missing-kecs">${entityNames.size}</strong> wilayah/desa langsung ke antrean ekstensi dengan status <span class="badge-status-fail">🔴 GAGAL (Error)</span>.`;
       } else if (source === 'coverage') {
         modalRetryDesc.innerHTML = `Sistem akan memasukkan <strong id="modal-total-missing-files" class="text-danger">${items.length}</strong> file (<strong>${zeroKbCountInBatch} ganti file 0 KB</strong> + <strong>${absentCountInBatch} wilayah belum ada file</strong>) dari <strong id="modal-total-missing-kecs">${entityNames.size}</strong> wilayah/desa ke antrean ekstensi dengan status <span class="badge-status-fail">🔴 GAGAL (Error)</span>.`;
+      } else if (source === 'content_dup') {
+        modalRetryDesc.innerHTML = `Sistem akan memasukkan <strong id="modal-total-missing-files" class="text-danger">${items.length}</strong> file yang <strong>isi-nya tertukar / identik</strong> dari <strong id="modal-total-missing-kecs">${entityNames.size}</strong> wilayah/desa ke antrean ekstensi dengan status <span class="badge-status-fail">🔴 GAGAL (Error)</span> untuk diunduh ulang dan ditimpa.`;
       } else {
         modalRetryDesc.innerHTML = `Sistem akan memasukkan <strong id="modal-total-missing-files" class="text-danger">${items.length}</strong> file (${zeroKbCountInBatch > 0 ? `termasuk <strong>${zeroKbCountInBatch} file 0 KB</strong>` : 'belum ada di disk'}) dari <strong id="modal-total-missing-kecs">${entityNames.size}</strong> entitas wilayah/desa langsung ke antrean ekstensi dengan status <span class="badge-status-fail">🔴 GAGAL (Error)</span>.`;
       }
@@ -3391,7 +4375,7 @@
     }
 
     if (checkOverwriteExisting) {
-      checkOverwriteExisting.checked = (source === 'zerokb' || zeroKbCountInBatch > 0);
+      checkOverwriteExisting.checked = (source === 'zerokb' || source === 'content_dup' || zeroKbCountInBatch > 0);
     }
 
     // Pre-select struktur folder di modal sesuai pilihan konfigurasi atau riwayat ekstensi
@@ -3566,7 +4550,9 @@
           conflictAction: conflictAction
         };
 
-        const prefixReason = item.isZeroKb ? 'File 0 KB' : 'Kurang di disk';
+        const prefixReason = item.isZeroKb
+          ? 'File 0 KB'
+          : (item.isContentSwapped ? 'Isi Tertukar' : 'Kurang di disk');
         const fileLabel = isDesaItem
           ? `${prefixReason}: ${tableName} (${kabUpper} — ${item.kec} — ${item.desa})`
           : isKabItem
@@ -3606,11 +4592,17 @@
       });
 
       if (modalQueueRetry) modalQueueRetry.style.display = 'none';
-      const labelType = pendingRetrySource === 'zerokb' ? 'file 0 KB' : 'file kurang/0 KB';
+      const labelType = pendingRetrySource === 'zerokb'
+        ? 'file 0 KB'
+        : (pendingRetrySource === 'content_dup' ? 'file isi tertukar' : 'file kurang/0 KB');
       showToast(`🎉 Sukses! ${itemsToQueue.length} ${labelType} dimasukkan ke antrean sebagai GAGAL. Buka popup ekstensi lalu klik 'Retry Semua Gagal'!`, 'success');
 
       if (pendingRetrySource === 'zerokb' && btnZeroKbQueueRetry) {
         btnZeroKbQueueRetry.textContent = `✅ ${itemsToQueue.length} File 0 KB di Antrean Ekstensi`;
+      }
+      if (pendingRetrySource === 'content_dup' && btnContentDupQueue) {
+        btnContentDupQueue.textContent = `✅ ${itemsToQueue.length} File Tertukar di Antrean Ekstensi`;
+        btnContentDupQueue.style.background = '#059669';
       }
       if (pendingRetrySource === 'coverage' && btnCoverageQueueAll) {
         btnCoverageQueueAll.textContent = `✅ ${itemsToQueue.length} File Lengkap di Antrean Ekstensi`;
