@@ -929,6 +929,12 @@ button {
   border-color: #C7D2FE;
 }
 
+.stat-jump-pill-orange {
+  color: #C2410C;
+  background: #FFF7ED;
+  border-color: #FDBA74;
+}
+
 .stat-label {
   font-size: 11.5px;
   font-weight: 600;
@@ -1415,6 +1421,31 @@ button {
   background: var(--danger);
 }
 
+.table-card-actions {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--card-border);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.btn-table-card-delete {
+  font-size: 11px;
+  font-weight: 600;
+  color: #DC2626;
+  background: #FEF2F2;
+  border: 1px solid #FECACA;
+  border-radius: 6px;
+  padding: 3px 8px;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.btn-table-card-delete:hover {
+  background: #FEE2E2;
+  border-color: #FCA5A5;
+}
+
 /* ── Matrix Table Section ──────────────────────────────── */
 .panel-header-controls {
   flex-wrap: wrap;
@@ -1800,6 +1831,45 @@ button {
 
 .panel-duplicates {
   border-top: 4px solid #6366F1;
+}
+
+.panel-intruders {
+  border-top: 4px solid #F97316;
+}
+
+.badge-count-orange {
+  background: #FFF7ED;
+  border: 1px solid #FDBA74;
+  color: #C2410C;
+  padding: 4px 12px;
+  border-radius: var(--radius-full);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.badge-table-intruder {
+  display: inline-block;
+  background: #FEF2F2;
+  border: 1px solid #FECACA;
+  color: #DC2626;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.badge-table-expected {
+  display: inline-block;
+  background: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  color: #1D4ED8;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .badge-count-purple {

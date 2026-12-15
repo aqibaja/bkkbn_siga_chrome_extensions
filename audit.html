@@ -242,12 +242,15 @@
           </div>
         </div>
 
-        <div class="stat-card stat-accent-purple" id="card-tables-stat">
+        <div class="stat-card stat-accent-purple stat-card-clickable" id="card-tables-stat">
           <div class="stat-icon-wrap bg-purple">
             <span class="stat-icon">📊</span>
           </div>
           <div class="stat-content">
-            <div class="stat-label" id="stat-tables-label">Total Tabel Ditemukan</div>
+            <div class="stat-label-row">
+              <span class="stat-label" id="stat-tables-label">Total Tabel Ditemukan</span>
+              <span class="stat-jump-pill stat-jump-pill-orange" id="stat-intruder-jump-pill" style="display: none;" title="Ditemukan file dari tabel lain (penyusup) — klik untuk melihat &amp; menghapusnya">🕵️ 0 Penyusup ↓</span>
+            </div>
             <div class="stat-value" id="stat-total-tables">0</div>
             <div class="stat-sub" id="stat-tables-list">-</div>
           </div>
@@ -380,6 +383,85 @@
         <div class="table-footer">
           <div id="coverage-table-info" class="text-muted">Menampilkan 0 baris kelengkapan</div>
           <div class="text-muted" style="font-size: 11.5px;">💡 Jumlah <strong>Butuh Unduh</strong> = wilayah 0 KB (unik, tanpa duplikat) + wilayah yang belum ada file sama sekali.</div>
+        </div>
+      </div>
+
+      <!-- Section: Deteksi File Penyusup / Tabel Asing -->
+      <div id="section-intruder-files" class="panel-section panel-intruders" style="display: none;">
+        <div class="panel-header panel-header-controls">
+          <div>
+            <h2 class="panel-title" id="intruder-section-title">🕵️ Deteksi File Penyusup / Tabel Asing</h2>
+            <p class="panel-desc" id="intruder-section-desc">File-file berikut berasal dari <strong>tabel lain</strong> yang terselip di dalam folder tabel ini sehingga mengganggu hasil audit kelengkapan. Centang lalu hapus langsung dari disk agar hasil audit kembali akurat.</p>
+          </div>
+          <span class="badge-count-orange" id="intruder-badge-count">0 File Penyusup</span>
+        </div>
+
+        <div class="zerokb-action-bar">
+          <div class="zerokb-select-controls">
+            <label class="zerokb-checkbox-label">
+              <input type="checkbox" id="intruder-select-all" checked>
+              <span>Pilih Semua (<strong id="intruder-selected-count">0</strong> terpilih)</span>
+            </label>
+          </div>
+          <div class="zerokb-action-buttons">
+            <button type="button" id="btn-intruder-copy" class="btn-alert-outline">
+              📋 Salin Daftar Penyusup
+            </button>
+            <button type="button" id="btn-intruder-delete-disk" class="btn-danger-outline">
+              🗑️ Hapus 0 File Penyusup di Disk
+            </button>
+          </div>
+        </div>
+
+        <div class="filter-bar" id="intruder-filter-bar">
+          <div class="search-box">
+            <span class="search-icon">🔍</span>
+            <input type="text" id="input-intruder-search" placeholder="Cari nama file penyusup, folder, wilayah, atau tabel..." autocomplete="off">
+          </div>
+          <div class="filter-dropdowns">
+            <select id="select-intruder-table">
+              <option value="">Semua Tabel Penyusup</option>
+            </select>
+            <select id="select-intruder-expected">
+              <option value="">Semua Folder Target</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="matrix-table-wrapper zerokb-table-wrapper">
+          <table class="matrix-table" id="intruder-table">
+            <thead>
+              <tr>
+                <th style="width: 36px; text-align: center;">✓</th>
+                <th style="width: 40px; text-align: center;">#</th>
+                <th style="min-width: 250px;">Nama File Penyusup &amp; Lokasi Folder</th>
+                <th style="width: 85px; text-align: center;">Ukuran</th>
+                <th style="width: 110px; text-align: center;">Tabel File</th>
+                <th style="width: 115px; text-align: center;">Seharusnya</th>
+                <th style="min-width: 200px;">Alasan Deteksi</th>
+              </tr>
+            </thead>
+            <tbody id="intruder-tbody">
+              <!-- Populated by JS -->
+            </tbody>
+          </table>
+        </div>
+        <div class="table-footer">
+          <div id="intruder-table-info" class="text-muted">Menampilkan 0 file penyusup</div>
+          <div class="text-muted" style="font-size: 11.5px;">💡 Setelah file penyusup dihapus, sistem otomatis mengaudit ulang agar tabel penyusup hilang dari perhitungan kelengkapan.</div>
+        </div>
+      </div>
+
+      <!-- Section: Ringkasan per Tabel -->
+      <div id="section-table-summary" class="panel-section">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">📊 Kelengkapan File per Tabel</h2>
+            <p class="panel-desc">Jumlah file yang ditemukan per kategori tabel di dalam folder.</p>
+          </div>
+        </div>
+        <div class="table-summary-grid" id="table-summary-grid">
+          <!-- Populated by JS -->
         </div>
       </div>
 
@@ -664,19 +746,6 @@
         </div>
 
         <div class="top-missing-grid" id="top-missing-grid">
-          <!-- Populated by JS -->
-        </div>
-      </div>
-
-      <!-- Section: Ringkasan per Tabel -->
-      <div id="section-table-summary" class="panel-section">
-        <div class="panel-header">
-          <div>
-            <h2 class="panel-title">📊 Kelengkapan File per Tabel</h2>
-            <p class="panel-desc">Jumlah file yang ditemukan per kategori tabel di dalam folder.</p>
-          </div>
-        </div>
-        <div class="table-summary-grid" id="table-summary-grid">
           <!-- Populated by JS -->
         </div>
       </div>

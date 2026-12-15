@@ -27,6 +27,7 @@
   let zeroKbFiles = [];                  // File berukuran <= zeroKbThreshold
   let duplicateGroups = [];              // Grup file duplikat (dobel download pada entitas+tabel+periode yang sama)
   let duplicateExcessFiles = [];         // Salinan duplikat berlebih selain 1 file utama terbaik
+  let intruderFiles = [];                // File penyusup / berasal dari tabel lain di dalam folder target
   let detectedTables = [];               // Tabel yang dievaluasi (sorted natural)
   let entityMap = {};                    // Map entitas -> status ketersediaan file tabel
   let tableSummary = {};                 // Ringkasan ketersediaan per tabel
@@ -69,6 +70,9 @@
   let dupSearchQuery = '';
   let dupFilterKab = '';
   let dupFilterTable = '';
+  let intruderSearchQuery = '';
+  let intruderFilterTable = '';
+  let intruderFilterExpected = '';
   let kabCoverageRows = [];              // Ringkasan kelengkapan per (Kab/Kota, Tingkat, Tabel, Periode)
   let coverageSearchQuery = '';
   let coverageFilterKab = '';
@@ -76,7 +80,7 @@
   let coverageOnlyIncomplete = true;
   let pendingRetryItems = [];            // Item terstandardisasi untuk dimasukkan ke antrean
   let pendingRetrySource = 'missing';    // 'missing' | 'zerokb' | 'coverage' | 'content_dup'
-  let pendingDeleteMode = 'zerokb';      // 'zerokb' | 'duplicates' | 'content_dup'
+  let pendingDeleteMode = 'zerokb';      // 'zerokb' | 'duplicates' | 'content_dup' | 'intruders'
   let pendingDeleteTargets = [];         // Target file untuk modal hapus di disk
 
   // Content Audit State (Nama Beda tapi Isi Sama)
@@ -130,6 +134,7 @@
   const loadingSection = document.getElementById('loading-section');
   const dashboardSection = document.getElementById('dashboard-section');
   const sectionKabCoverage = document.getElementById('section-kab-coverage');
+  const sectionIntruderFiles = document.getElementById('section-intruder-files');
   const sectionZeroKb = document.getElementById('section-zero-kb');
   const sectionDuplicates = document.getElementById('section-duplicates');
   const sectionContentDuplicates = document.getElementById('section-content-duplicates');
@@ -155,6 +160,8 @@
   const statDupJumpPill = document.getElementById('stat-dup-jump-pill');
   const statTotalFiles = document.getElementById('stat-total-files');
   const statFolderName = document.getElementById('stat-folder-name');
+  const cardTablesStat = document.getElementById('card-tables-stat');
+  const statIntruderJumpPill = document.getElementById('stat-intruder-jump-pill');
   const statTablesLabel = document.getElementById('stat-tables-label');
   const statTotalTables = document.getElementById('stat-total-tables');
   const statTablesList = document.getElementById('stat-tables-list');
@@ -210,6 +217,19 @@
   const selectDupTable = document.getElementById('select-dup-table');
   const dupTbody = document.getElementById('dup-tbody');
   const dupTableInfo = document.getElementById('dup-table-info');
+
+  // Intruder Table Files Panel Elements (File Penyusup)
+  const intruderSectionTitle = document.getElementById('intruder-section-title');
+  const intruderBadgeCount = document.getElementById('intruder-badge-count');
+  const intruderSelectAll = document.getElementById('intruder-select-all');
+  const intruderSelectedCount = document.getElementById('intruder-selected-count');
+  const btnIntruderCopy = document.getElementById('btn-intruder-copy');
+  const btnIntruderDeleteDisk = document.getElementById('btn-intruder-delete-disk');
+  const inputIntruderSearch = document.getElementById('input-intruder-search');
+  const selectIntruderTable = document.getElementById('select-intruder-table');
+  const selectIntruderExpected = document.getElementById('select-intruder-expected');
+  const intruderTbody = document.getElementById('intruder-tbody');
+  const intruderTableInfo = document.getElementById('intruder-table-info');
 
   // Content Duplicates Panel Elements (Nama Beda, Isi Sama)
   const contentDupTitle = document.getElementById('content-dup-title');
@@ -338,6 +358,40 @@
       return `Tabel${suffix}`;
     }
     return clean;
+  }
+
+  function extractTableFromFolderName(dirName) {
+    if (!dirName) return '';
+    const clean = String(dirName).trim().replace(/\s*\(\d+\)$/, '').trim();
+    if (!clean) return '';
+
+    // 1. Pola eksplisit kata "Tabel": misal "TABEL 5A", "Tabel5A", "01_Tabel_3C", "Tabel 17"
+    const explicitMatch = clean.match(/(?:^|[^A-Za-z0-9])tabel\s*[-_.]?\s*(\d+[A-Za-z]*)(?:$|[^A-Za-z0-9])/i);
+    if (explicitMatch) {
+      return normalizeTableName(`Tabel${explicitMatch[1]}`);
+    }
+
+    // 2. Pola kode singkat angka+huruf di awal/berdiri sendiri: misal "5A", "5B", "3C", "5A - Januari"
+    // Sengaja tidak mencocokkan angka murni seperti "05" (kode kab) atau "2026" (tahun)
+    const codeMatch = clean.match(/^(\d{1,2}[A-Za-z])(?:\s*[-_(\[]|$)/i);
+    if (codeMatch) {
+      return normalizeTableName(`Tabel${codeMatch[1]}`);
+    }
+
+    return '';
+  }
+
+  function getExpectedTableFromPath(fullPath) {
+    if (!fullPath) return null;
+    const parts = String(fullPath).split(/[/\\]/).filter(Boolean);
+    const dirs = parts.slice(0, Math.max(0, parts.length - 1));
+    for (let i = dirs.length - 1; i >= 0; i--) {
+      const expectedTable = extractTableFromFolderName(dirs[i]);
+      if (expectedTable) {
+        return { expectedTable, folderSegment: dirs[i] };
+      }
+    }
+    return null;
   }
 
   // ── 1. Init & Load Master Wilayah (KODE WILAYAH.json) ──
@@ -635,6 +689,14 @@
       sectionDuplicates.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else if (duplicateExcessFiles.length === 0) {
       showToast('Tidak ada file duplikat — setiap wilayah & tabel hanya memiliki 1 file unik!', 'success');
+    }
+  });
+
+  cardTablesStat?.addEventListener('click', () => {
+    if (sectionIntruderFiles && sectionIntruderFiles.style.display !== 'none') {
+      sectionIntruderFiles.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (intruderFiles.length === 0) {
+      showToast('Tidak ada file penyusup — semua file sesuai dengan folder tabelnya!', 'success');
     }
   });
 
@@ -1183,6 +1245,7 @@
       fileName,
       fullPath,
       tableName: tableName || 'Lainnya',
+      fileOwnTableName: tableSuffixMatch ? normalizeTableName(tableSuffixMatch[1]) : '',
       locationCode,
       periode,
       tahun,
@@ -1237,6 +1300,7 @@
     zeroKbFiles = [];
     duplicateGroups = [];
     duplicateExcessFiles = [];
+    intruderFiles = [];
     detectedPeriode = '';
     detectedTahun = '';
     detectedTipe = '';
@@ -1357,6 +1421,78 @@
     }
 
     duplicateExcessFiles.sort((a, b) =>
+      (a.fullPath || '').localeCompare(b.fullPath || '', undefined, { numeric: true, sensitivity: 'base' })
+    );
+
+    // Deteksi File Penyusup / Tabel Asing (stray table files inside a specific table folder or minority outlier)
+    const unscopedByRoot = new Map();
+    const rawIntruders = [];
+    for (const pf of parsedFiles) {
+      const actualTable = normalizeTableName(pf.fileOwnTableName || pf.tableName || '') || 'Lainnya';
+      const folderExpect = getExpectedTableFromPath(pf.fullPath);
+      if (folderExpect && folderExpect.expectedTable) {
+        if (actualTable !== folderExpect.expectedTable) {
+          rawIntruders.push({
+            pf,
+            fileTable: actualTable,
+            expectedTable: folderExpect.expectedTable,
+            expectedFolder: folderExpect.folderSegment,
+            reasonType: 'folder_mismatch',
+            reasonText: `Folder "${folderExpect.folderSegment}" untuk ${folderExpect.expectedTable}, bukan ${actualTable}`
+          });
+        }
+      } else {
+        const rootKey = pf.rootFolder || 'Folder Pilihan';
+        if (!unscopedByRoot.has(rootKey)) unscopedByRoot.set(rootKey, []);
+        unscopedByRoot.get(rootKey).push({ pf, actualTable });
+      }
+    }
+
+    for (const [rootName, list] of unscopedByRoot.entries()) {
+      const tableCounts = new Map();
+      for (const item of list) {
+        tableCounts.set(item.actualTable, (tableCounts.get(item.actualTable) || 0) + 1);
+      }
+      if (tableCounts.size >= 2) {
+        const sortedCounts = Array.from(tableCounts.entries()).sort((a, b) => b[1] - a[1]);
+        const [topTable, topCount] = sortedCounts[0];
+        if (topCount >= 10 && topTable !== 'Lainnya') {
+          const outlierLimit = Math.max(5, Math.floor(topCount * 0.1));
+          for (const item of list) {
+            const cnt = tableCounts.get(item.actualTable) || 0;
+            if (item.actualTable !== topTable && cnt < topCount && cnt <= outlierLimit) {
+              rawIntruders.push({
+                pf: item.pf,
+                fileTable: item.actualTable,
+                expectedTable: topTable,
+                expectedFolder: rootName,
+                reasonType: 'minor_outlier',
+                reasonText: `Minoritas: hanya ${cnt} file (dominan ${topTable}: ${topCount} file)`
+              });
+            }
+          }
+        }
+      }
+    }
+
+    intruderFiles = rawIntruders.map((item, idx) => ({
+      id: `intr_${idx}`,
+      pf: item.pf,
+      file: item.pf.file,
+      size: item.pf.size,
+      fileName: item.pf.fileName,
+      fullPath: item.pf.fullPath,
+      rootFolder: item.pf.rootFolder,
+      fileTable: item.fileTable,
+      expectedTable: item.expectedTable,
+      expectedFolder: item.expectedFolder,
+      reasonType: item.reasonType,
+      reasonText: item.reasonText,
+      selected: true,
+      parentDirHandle: item.pf.file.parentDirHandle || null,
+      rootDirHandle: item.pf.file.rootDirHandle || null,
+      fileHandleName: item.pf.file.fileHandleName || item.pf.fileName
+    })).sort((a, b) =>
       (a.fullPath || '').localeCompare(b.fullPath || '', undefined, { numeric: true, sensitivity: 'base' })
     );
 
@@ -1913,6 +2049,24 @@
         : '';
     }
 
+    // Update indikator File Penyusup di KPI Card Total Tabel
+    const intruderCount = intruderFiles.length;
+    if (statIntruderJumpPill) {
+      if (intruderCount > 0) {
+        statIntruderJumpPill.style.display = 'inline-block';
+        statIntruderJumpPill.textContent = `🕵️ ${intruderCount.toLocaleString('id-ID')} Penyusup ↓`;
+        statIntruderJumpPill.title = `Ditemukan ${intruderCount} file dari tabel lain (penyusup) — klik untuk melihat & menghapusnya`;
+      } else {
+        statIntruderJumpPill.style.display = 'none';
+      }
+    }
+    if (cardTablesStat) {
+      cardTablesStat.style.cursor = intruderCount > 0 ? 'pointer' : 'default';
+      cardTablesStat.title = intruderCount > 0
+        ? `Ditemukan ${intruderCount} file penyusup dari tabel lain — klik untuk melihat & menghapusnya`
+        : '';
+    }
+
     // Update KPI Card 0 KB (selalu tampil di semua mode)
     if (statZeroKbCount) {
       statZeroKbCount.textContent = zeroKbFiles.length.toLocaleString('id-ID');
@@ -1951,7 +2105,8 @@
         : (totalFiles > 0 ? ((healthyFiles / totalFiles) * 100).toFixed(1) : '100.0');
 
       dashboardScopeBadge.textContent = `🩹 Mode: Cek File 0 KB & Kelengkapan Wilayah (Lintas Folder)`;
-      dashboardScopeSubinfo.textContent = `${scannedFolders.length} Folder • ${totalFiles.toLocaleString('id-ID')} File • ${zeroKbFiles.length} File 0 KB • ${totalCovAbsent} Wilayah Belum Ada`;
+      dashboardScopeSubinfo.textContent = `${scannedFolders.length} Folder • ${totalFiles.toLocaleString('id-ID')} File • ${zeroKbFiles.length} File 0 KB • ${totalCovAbsent} Wilayah Belum Ada` +
+        (intruderCount > 0 ? ` • 🕵️ ${intruderCount.toLocaleString('id-ID')} Penyusup` : '');
 
       statTotalFiles.textContent = totalFiles.toLocaleString('id-ID');
       statFolderName.textContent = dupExcessCount > 0
@@ -2010,6 +2165,7 @@
       if (sectionMatrix) sectionMatrix.style.display = 'none';
 
       renderKabCoverageSection(true);
+      renderIntruderSection();
       renderZeroKbSection(true);
       renderDuplicatesSection();
       return;
@@ -2067,7 +2223,8 @@
     dashboardScopeBadge.textContent = scopeBadgeText;
     dashboardScopeSubinfo.textContent = `Target: ${totalEntities.toLocaleString('id-ID')} ${targetEntityName} • ${detectedTables.length} Tabel Diharapkan • ${parsedFiles.length.toLocaleString('id-ID')} File di Disk` +
       (zeroKbFiles.length > 0 ? ` • ⚠️ ${zeroKbFiles.length.toLocaleString('id-ID')} File 0 KB` : '') +
-      (dupExcessCount > 0 ? ` • ♊ ${dupExcessCount.toLocaleString('id-ID')} Duplikat` : '');
+      (dupExcessCount > 0 ? ` • ♊ ${dupExcessCount.toLocaleString('id-ID')} Duplikat` : '') +
+      (intruderCount > 0 ? ` • 🕵️ ${intruderCount.toLocaleString('id-ID')} Penyusup` : '');
 
     // KPI Values
     statTotalFiles.textContent = parsedFiles.length.toLocaleString('id-ID');
@@ -2118,7 +2275,8 @@
     tabCountAll.textContent = totalEntities;
     tabCountComplete.textContent = completeEntities.length;
 
-    // Render Panel File 0 KB & Panel File Duplikat jika ada temuan
+    // Render Panel File Penyusup, File 0 KB, & File Duplikat jika ada temuan
+    renderIntruderSection();
     renderZeroKbSection(false);
     renderDuplicatesSection();
 
@@ -2708,6 +2866,8 @@
         deleteModalTitle.textContent = 'Hapus Salinan File Duplikat di Disk';
       } else if (mode === 'content_dup') {
         deleteModalTitle.textContent = 'Hapus File Tertukar / Isi Identik di Disk';
+      } else if (mode === 'intruders') {
+        deleteModalTitle.textContent = 'Hapus File Penyusup / Tabel Asing di Disk';
       } else {
         deleteModalTitle.textContent = 'Hapus Permanen File 0 KB di Disk';
       }
@@ -2717,6 +2877,8 @@
         deleteModalDesc.innerHTML = `Sistem akan menghapus <strong id="delete-modal-count" class="text-danger">${targets.length.toLocaleString('id-ID')}</strong> file <strong>salinan duplikat berlebih</strong> yang tercentang. <span style="color:#047857; font-weight:600;">1 file utama terbaik per wilayah tetap dipertahankan.</span>`;
       } else if (mode === 'content_dup') {
         deleteModalDesc.innerHTML = `Sistem akan menghapus <strong id="delete-modal-count" class="text-danger">${targets.length.toLocaleString('id-ID')}</strong> file yang terdeteksi <strong>isi-nya tertukar / identik</strong> dengan file lain. Disarankan mengantrekan download ulang agar file wilayah ini terunduh dengan benar.`;
+      } else if (mode === 'intruders') {
+        deleteModalDesc.innerHTML = `Sistem akan menghapus permanen <strong id="delete-modal-count" class="text-danger">${targets.length.toLocaleString('id-ID')}</strong> file <strong>penyusup / tabel lain</strong> dari folder di komputer Anda.`;
       } else {
         deleteModalDesc.innerHTML = `Sistem akan menghapus permanen <strong id="delete-modal-count" class="text-danger">${targets.length.toLocaleString('id-ID')}</strong> file berukuran 0 KB / kosong yang tercentang dari folder di komputer Anda.`;
       }
@@ -2736,6 +2898,8 @@
         deleteModalNote.innerHTML = `🛡️ File utama terbaik (sehat &amp; ukuran terbesar) tidak masuk dalam daftar hapus dan akan tetap utuh di folder.`;
       } else if (mode === 'content_dup') {
         deleteModalNote.innerHTML = `💡 Setelah dihapus, Anda dapat menjalankan audit lagi atau mengantrekan download ulang agar seluruh wilayah terisi data yang benar.`;
+      } else if (mode === 'intruders') {
+        deleteModalNote.innerHTML = `💡 Setelah file penyusup dihapus, audit kelengkapan otomatis diperbarui sehingga hanya tabel target yang dihitung.`;
       } else {
         deleteModalNote.innerHTML = `💡 File terpilih siap dihapus permanen dari disk. Pastikan file yang dibutuhkan sudah masuk ke antrean download terlebih dahulu.`;
       }
@@ -2765,7 +2929,9 @@
       ? pendingDeleteTargets
       : (pendingDeleteMode === 'duplicates'
           ? duplicateExcessFiles.filter(d => d.selected)
-          : zeroKbFiles.filter(z => z.selected));
+          : (pendingDeleteMode === 'intruders'
+              ? intruderFiles.filter(i => i.selected)
+              : zeroKbFiles.filter(z => z.selected)));
 
     if (targets.length === 0) {
       closeDeleteModal();
@@ -2868,6 +3034,8 @@
               skippedMismatch++;
               continue;
             }
+          } else if (pendingDeleteMode === 'intruders') {
+            // File penyusup / tabel asing berukuran normal (> 0 KB), lanjutkan penghapusan
           } else {
             // Mode 0 KB: verifikasi ulang ukuran file sebelum hapus agar tidak salah hapus file sehat
             if (typeof dirHandle.getFileHandle === 'function') {
@@ -2900,7 +3068,9 @@
         evaluateAudit();
         const itemLabel = pendingDeleteMode === 'duplicates'
           ? 'salinan duplikat'
-          : (pendingDeleteMode === 'content_dup' ? 'file isi tertukar' : 'file 0 KB');
+          : (pendingDeleteMode === 'content_dup'
+              ? 'file isi tertukar'
+              : (pendingDeleteMode === 'intruders' ? 'file penyusup / tabel asing' : 'file 0 KB'));
         const extraMsg = skippedMismatch > 0 ? ` (${skippedMismatch} dilewati demi keamanan)` : '';
         showToast(`🗑️ Berhasil menghapus ${deletedCount.toLocaleString('id-ID')} ${itemLabel} dari disk!${extraMsg}`, 'success');
       } else {
@@ -3118,6 +3288,174 @@
       return;
     }
     openDeleteModal('duplicates', targets);
+  });
+
+  // ── 6C-2. Render & Interaksi Panel File Penyusup / Tabel Asing ─
+  function renderIntruderSection() {
+    if (!sectionIntruderFiles) return;
+
+    if (intruderFiles.length === 0) {
+      sectionIntruderFiles.style.display = 'none';
+      return;
+    }
+
+    sectionIntruderFiles.style.display = 'block';
+    const intruderTableTypes = new Set(intruderFiles.map(i => i.fileTable).filter(Boolean));
+    if (intruderSectionTitle) {
+      intruderSectionTitle.textContent = `🕵️ Deteksi File Penyusup / Tabel Asing (${intruderFiles.length.toLocaleString('id-ID')} File)`;
+    }
+    if (intruderBadgeCount) {
+      intruderBadgeCount.textContent = `${intruderFiles.length.toLocaleString('id-ID')} Penyusup (${intruderTableTypes.size} Tabel)`;
+    }
+
+    if (selectIntruderTable) {
+      const sortedTbls = Array.from(intruderTableTypes).sort(naturalSortTables);
+      const prevTbl = intruderFilterTable;
+      selectIntruderTable.innerHTML = '<option value="">Semua Tabel Penyusup</option>' +
+        sortedTbls.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
+      if (sortedTbls.includes(prevTbl)) selectIntruderTable.value = prevTbl;
+      else intruderFilterTable = '';
+    }
+
+    if (selectIntruderExpected) {
+      const expSet = new Set(intruderFiles.map(i => i.expectedTable).filter(Boolean));
+      const sortedExp = Array.from(expSet).sort(naturalSortTables);
+      const prevExp = intruderFilterExpected;
+      selectIntruderExpected.innerHTML = '<option value="">Semua Folder Target</option>' +
+        sortedExp.map(t => `<option value="${escapeHtml(t)}">Folder ${escapeHtml(t)}</option>`).join('');
+      if (sortedExp.includes(prevExp)) selectIntruderExpected.value = prevExp;
+      else intruderFilterExpected = '';
+    }
+
+    renderIntruderTable();
+  }
+
+  function getFilteredIntruderFiles() {
+    return intruderFiles.filter(item => {
+      if (intruderFilterTable && item.fileTable !== intruderFilterTable) return false;
+      if (intruderFilterExpected && item.expectedTable !== intruderFilterExpected) return false;
+      if (intruderSearchQuery) {
+        const hay = `${item.fileName} ${item.fullPath} ${item.fileTable} ${item.expectedTable} ${item.expectedFolder} ${item.pf.kab} ${item.pf.kec} ${item.pf.desa}`.toLowerCase();
+        if (!hay.includes(intruderSearchQuery)) return false;
+      }
+      return true;
+    });
+  }
+
+  function updateIntruderSelectionCounters() {
+    const selectedIntruders = intruderFiles.filter(i => i.selected);
+    const filtered = getFilteredIntruderFiles();
+    const allFilteredSelected = filtered.length > 0 && filtered.every(i => i.selected);
+
+    if (intruderSelectAll) {
+      intruderSelectAll.checked = allFilteredSelected;
+      intruderSelectAll.indeterminate = !allFilteredSelected && filtered.some(i => i.selected);
+    }
+    if (intruderSelectedCount) {
+      intruderSelectedCount.textContent = selectedIntruders.length.toLocaleString('id-ID');
+    }
+    if (btnIntruderDeleteDisk) {
+      btnIntruderDeleteDisk.disabled = selectedIntruders.length === 0;
+      btnIntruderDeleteDisk.textContent = `🗑️ Hapus ${selectedIntruders.length.toLocaleString('id-ID')} File Penyusup di Disk`;
+    }
+  }
+
+  function renderIntruderTable() {
+    if (!intruderTbody) return;
+    const filtered = getFilteredIntruderFiles();
+
+    if (intruderTableInfo) {
+      intruderTableInfo.textContent = `Menampilkan ${filtered.length.toLocaleString('id-ID')} dari ${intruderFiles.length.toLocaleString('id-ID')} file penyusup`;
+    }
+
+    if (filtered.length === 0) {
+      intruderTbody.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 30px; color: var(--text-muted);">
+        Tidak ada file penyusup yang cocok dengan filter / pencarian ini.
+      </td></tr>`;
+      updateIntruderSelectionCounters();
+      return;
+    }
+
+    intruderTbody.innerHTML = filtered.map((item, idx) => {
+      const pf = item.pf;
+      const wilayahSub = [
+        pf.desa ? `Desa ${formatTitle(pf.desa)}` : '',
+        pf.kec ? `Kec. ${formatTitle(pf.kec)}` : '',
+        pf.kab ? formatTitle(pf.kab) : ''
+      ].filter(Boolean).join(' • ');
+
+      return `<tr>
+        <td class="cell-center">
+          <input type="checkbox" class="intruder-row-check" data-id="${escapeHtml(item.id)}" ${item.selected ? 'checked' : ''} style="width:15px; height:15px; accent-color:#EA580C; cursor:pointer;">
+        </td>
+        <td class="cell-center" style="color:var(--text-muted); font-size:11px;">${idx + 1}</td>
+        <td>
+          <div class="zerokb-file-name">${escapeHtml(item.fileName)}</div>
+          <div class="zerokb-file-path" title="${escapeHtml(item.fullPath)}">📁 ${escapeHtml(item.fullPath)}</div>
+          ${wilayahSub ? `<div style="font-size:10.5px; color:var(--text-muted); margin-top:2px;">📍 ${escapeHtml(wilayahSub)}</div>` : ''}
+        </td>
+        <td class="cell-center"><span style="font-family:'JetBrains Mono', monospace; font-size:11px; font-weight:600; color:var(--text-secondary);">${formatFileSize(item.size)}</span></td>
+        <td class="cell-center"><span class="badge-table-intruder">${escapeHtml(item.fileTable)}</span></td>
+        <td class="cell-center"><span class="badge-table-expected">${escapeHtml(item.expectedTable)}</span></td>
+        <td style="font-size:12px; color:var(--text-secondary); line-height:1.4;">${escapeHtml(item.reasonText)}</td>
+      </tr>`;
+    }).join('');
+
+    intruderTbody.querySelectorAll('.intruder-row-check').forEach(chk => {
+      chk.addEventListener('change', (e) => {
+        const id = e.target.getAttribute('data-id');
+        const target = intruderFiles.find(i => i.id === id);
+        if (target) target.selected = e.target.checked;
+        updateIntruderSelectionCounters();
+      });
+    });
+
+    updateIntruderSelectionCounters();
+  }
+
+  intruderSelectAll?.addEventListener('change', (e) => {
+    const checked = e.target.checked;
+    getFilteredIntruderFiles().forEach(i => { i.selected = checked; });
+    renderIntruderTable();
+  });
+
+  inputIntruderSearch?.addEventListener('input', (e) => {
+    intruderSearchQuery = e.target.value.trim().toLowerCase();
+    renderIntruderTable();
+  });
+
+  selectIntruderTable?.addEventListener('change', (e) => {
+    intruderFilterTable = e.target.value;
+    renderIntruderTable();
+  });
+
+  selectIntruderExpected?.addEventListener('change', (e) => {
+    intruderFilterExpected = e.target.value;
+    renderIntruderTable();
+  });
+
+  btnIntruderCopy?.addEventListener('click', () => {
+    const list = getFilteredIntruderFiles();
+    if (list.length === 0) {
+      showToast('Tidak ada file penyusup untuk disalin.', 'info');
+      return;
+    }
+    const lines = list.map((item, i) =>
+      `${i + 1}. [${item.fileTable} di folder ${item.expectedTable}] ${item.fullPath} — ${item.reasonText}`
+    );
+    const text = `Daftar ${list.length} File Penyusup / Tabel Asing:\n` + lines.join('\n');
+    navigator.clipboard.writeText(text).then(() => {
+      showToast(`${list.length} daftar file penyusup berhasil disalin ke clipboard!`, 'success');
+    });
+  });
+
+  btnIntruderDeleteDisk?.addEventListener('click', () => {
+    const targets = intruderFiles.filter(i => i.selected);
+    if (targets.length === 0) {
+      showToast('Centang minimal 1 file penyusup yang ingin dihapus.', 'info');
+      return;
+    }
+    openDeleteModal('intruders', targets);
   });
 
   // ── 6D. Cek Isi File Identik (Nama Beda, Isi Sama / Tertukar) ──
@@ -3839,17 +4177,22 @@
   // ── 8. Render Table Summary Grid ─────────────────────────
   function renderTableSummaryGrid(totalEntities) {
     tableSummaryGrid.innerHTML = '';
+    const allowPerTableDelete = detectedTables.length >= 2;
 
     for (const t of detectedTables) {
       const s = tableSummary[t];
       const isComplete = (s.missingCount === 0);
       const pct = totalEntities > 0 ? ((s.foundCount / totalEntities) * 100).toFixed(0) : 100;
+      const normT = normalizeTableName(t);
+      const matchingRawFiles = allowPerTableDelete
+        ? parsedFiles.filter(pf => (normalizeTableName(pf.fileOwnTableName || pf.tableName || '') || 'Lainnya') === normT)
+        : [];
 
       const card = document.createElement('div');
       card.className = `table-summary-card ${isComplete ? 'complete' : 'incomplete'}`;
       card.innerHTML = `
         <div class="table-card-top">
-          <span class="table-card-name">${t}</span>
+          <span class="table-card-name">${escapeHtml(t)}</span>
           <span class="table-card-badge ${isComplete ? 'badge-complete' : 'badge-missing'}">
             ${isComplete ? '✅ Lengkap' : `❌ Kurang ${s.missingCount}`}
           </span>
@@ -3860,7 +4203,36 @@
         <div class="table-card-bar">
           <div class="table-card-fill ${isComplete ? '' : 'incomplete'}" style="width: ${pct}%;"></div>
         </div>
+        ${allowPerTableDelete && matchingRawFiles.length > 0 ? `
+          <div class="table-card-actions">
+            <button type="button" class="btn-table-card-delete" data-delete-table="${escapeHtml(t)}" title="Hapus semua ${matchingRawFiles.length} file ${escapeHtml(t)} dari disk jika tabel ini adalah penyusup">
+              🗑️ Hapus ${matchingRawFiles.length.toLocaleString('id-ID')} File
+            </button>
+          </div>
+        ` : ''}
       `;
+
+      const deleteBtn = card.querySelector('.btn-table-card-delete');
+      if (deleteBtn) {
+        deleteBtn.addEventListener('click', () => {
+          const targets = matchingRawFiles.map((pf, idx) => ({
+            id: `tbl_${normT}_${idx}`,
+            pf,
+            file: pf.file,
+            size: pf.size,
+            fileName: pf.fileName,
+            fullPath: pf.fullPath,
+            rootFolder: pf.rootFolder,
+            parentDirHandle: pf.file.parentDirHandle || null,
+            rootDirHandle: pf.file.rootDirHandle || null,
+            fileHandleName: pf.file.fileHandleName || pf.fileName
+          }));
+          if (targets.length > 0) {
+            openDeleteModal('intruders', targets);
+          }
+        });
+      }
+
       tableSummaryGrid.appendChild(card);
     }
   }
