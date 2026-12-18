@@ -325,8 +325,8 @@
   function formatTitle(str) {
     if (!str) return '';
     return str.replace(/_/g, ' ')
-              .toLowerCase()
-              .replace(/\b[a-z]/g, c => c.toUpperCase());
+      .toLowerCase()
+      .replace(/\b[a-z]/g, c => c.toUpperCase());
   }
 
   function naturalSortTables(a, b) {
@@ -1027,8 +1027,8 @@
     const validSpreadsheetFiles = files.filter(f => {
       const name = f.name || '';
       return !name.startsWith('.') &&
-             !name.startsWith('~$') &&
-             /\.(xlsx|xls|csv)$/i.test(name);
+        !name.startsWith('~$') &&
+        /\.(xlsx|xls|csv)$/i.test(name);
     });
 
     if (validSpreadsheetFiles.length === 0) {
@@ -1252,7 +1252,7 @@
             const dKey = cleanKey(dClean);
             if (!dKey) continue;
             const foundD = (kabKeyPrefix && masterDesaByNameKey.get(`${kabKeyPrefix}_${cleanKey(kec)}_${dKey}`)) ||
-                           masterDesaByKecDesa.get(`${cleanKey(kec)}_${dKey}`);
+              masterDesaByKecDesa.get(`${cleanKey(kec)}_${dKey}`);
             if (foundD) {
               desa = dCand;
               matchedDesaLen = dLen;
@@ -1349,7 +1349,7 @@
         const segClean = cleanKey(stripFolderCode(dirSegments[i]));
         if (!segClean || /^TABEL/.test(segClean)) continue;
         const foundDesa = (kab && masterDesaByNameKey.get(`${cleanKey(kab)}_${cleanKey(kec)}_${segClean}`)) ||
-                          masterDesaByKecDesa.get(`${cleanKey(kec)}_${segClean}`);
+          masterDesaByKecDesa.get(`${cleanKey(kec)}_${segClean}`);
         if (foundDesa) {
           desa = foundDesa.desaName;
           break;
@@ -1366,8 +1366,8 @@
     if (desa) {
       const cleanDesaName = desa.replace(/^\d+[-_ ]*/, '');
       matchedDesa = masterDesaByNameKey.get(`${cleanKey(kab)}_${cleanKey(kec)}_${cleanKey(cleanDesaName)}`) ||
-                    masterDesaByFullCode.get(locationCode) ||
-                    masterDesaByKecDesa.get(`${cleanKey(kec)}_${cleanKey(cleanDesaName)}`);
+        masterDesaByFullCode.get(locationCode) ||
+        masterDesaByKecDesa.get(`${cleanKey(kec)}_${cleanKey(cleanDesaName)}`);
     } else if (locationCode.length >= 6) {
       matchedDesa = masterDesaByFullCode.get(locationCode);
     }
@@ -2587,18 +2587,18 @@
         </td>
         <td class="cell-center">
           ${r.totalNeeded > 0
-            ? `<span class="coverage-needed-badge">⚡ ${r.totalNeeded.toLocaleString('id-ID')} file</span>`
-            : `<span class="coverage-complete-badge">✅ Lengkap</span>`}
+          ? `<span class="coverage-needed-badge">⚡ ${r.totalNeeded.toLocaleString('id-ID')} file</span>`
+          : `<span class="coverage-complete-badge">✅ Lengkap</span>`}
         </td>
         <td>
           ${r.totalNeeded > 0
-            ? `<div class="coverage-missing-chips">${previewChips.join('')}</div>`
-            : `<span style="font-size:11.5px; color:var(--success); font-weight:600;">Seluruh ${r.targetCount} ${unitLabel} lengkap &amp; sehat</span>`}
+          ? `<div class="coverage-missing-chips">${previewChips.join('')}</div>`
+          : `<span style="font-size:11.5px; color:var(--success); font-weight:600;">Seluruh ${r.targetCount} ${unitLabel} lengkap &amp; sehat</span>`}
         </td>
         <td class="cell-center">
           ${r.totalNeeded > 0
-            ? `<button type="button" class="btn-cov-queue" data-cov-id="${escapeHtml(r.id)}">⚡ Antrekan ${r.totalNeeded}</button>`
-            : `<span style="color:var(--text-muted); font-size:11px;">—</span>`}
+          ? `<button type="button" class="btn-cov-queue" data-cov-id="${escapeHtml(r.id)}">⚡ Antrekan ${r.totalNeeded}</button>`
+          : `<span style="color:var(--text-muted); font-size:11px;">—</span>`}
         </td>
       </tr>`;
     }).join('');
@@ -3088,10 +3088,10 @@
     const targets = (pendingDeleteTargets && pendingDeleteTargets.length > 0)
       ? pendingDeleteTargets
       : (pendingDeleteMode === 'duplicates'
-          ? duplicateExcessFiles.filter(d => d.selected)
-          : (pendingDeleteMode === 'intruders'
-              ? intruderFiles.filter(i => i.selected)
-              : zeroKbFiles.filter(z => z.selected)));
+        ? duplicateExcessFiles.filter(d => d.selected)
+        : (pendingDeleteMode === 'intruders'
+          ? intruderFiles.filter(i => i.selected)
+          : zeroKbFiles.filter(z => z.selected)));
 
     if (targets.length === 0) {
       closeDeleteModal();
@@ -3229,8 +3229,8 @@
         const itemLabel = pendingDeleteMode === 'duplicates'
           ? 'salinan duplikat'
           : (pendingDeleteMode === 'content_dup'
-              ? 'file isi tertukar'
-              : (pendingDeleteMode === 'intruders' ? 'file penyusup / tabel asing' : 'file 0 KB'));
+            ? 'file isi tertukar'
+            : (pendingDeleteMode === 'intruders' ? 'file penyusup / tabel asing' : 'file 0 KB'));
         const extraMsg = skippedMismatch > 0 ? ` (${skippedMismatch} dilewati demi keamanan)` : '';
         showToast(`🗑️ Berhasil menghapus ${deletedCount.toLocaleString('id-ID')} ${itemLabel} dari disk!${extraMsg}`, 'success');
       } else {
@@ -3729,7 +3729,7 @@
         chunks.push(value);
         totalLen += value.length;
         if (totalLen > 512 * 1024) {
-          reader.cancel().catch(() => {});
+          reader.cancel().catch(() => { });
           break;
         }
       }
