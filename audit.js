@@ -37,6 +37,8 @@
   let detectedPeriode = '';
   let detectedTahun = '';
   let detectedTipe = 'dallap';
+  let detectedJenisLaporan = '';
+  let detectedSasaran = '';
 
   // ── Configuration State ─────────────────────────────────
   // 'auto' | 'desa_kab' | 'desa_kec' | 'kec_kab' | 'kec_prov' | 'kab_prov' | 'zero_kb'
@@ -360,6 +362,33 @@
     return clean;
   }
 
+  const NON_TABEL_SUBMENU_META = {
+    'monitoring-krs': { menu: 'verval-krs', tableLabel: 'Monitoring-KRS', urlId: 'monitoring-krs', defaultUrl: 'https://newsiga-siga.kemendukbangga.go.id/#/monitoring-krs' },
+    'krs-keluarga': { menu: 'verval-krs', tableLabel: 'KRS-Keluarga', urlId: 'krs-keluarga', defaultUrl: 'https://newsiga-siga.kemendukbangga.go.id/#/form/stunting' },
+    'rekap-keluarga': { menu: 'rekapitulasi', tableLabel: 'Rekap-Keluarga', urlId: 'rekap-keluarga', defaultUrl: 'https://newsiga-siga.kemendukbangga.go.id/#/rekapitulasi' },
+    'catin': { menu: 'pendaftaran-elsimil', tableLabel: 'Catin', urlId: 'catin', defaultUrl: 'https://newsiga-siga.kemendukbangga.go.id/#/elsimil/catin' },
+    'ibu-hamil': { menu: 'pendaftaran-elsimil', tableLabel: 'Ibu-Hamil', urlId: 'ibu-hamil', defaultUrl: 'https://newsiga-siga.kemendukbangga.go.id/#/elsimil/bumil' },
+    'pascapersalinan': { menu: 'pendaftaran-elsimil', tableLabel: 'Pascapersalinan', urlId: 'pascapersalinan', defaultUrl: 'https://newsiga-siga.kemendukbangga.go.id/#/elsimil/pascasalin' },
+    'baduta': { menu: 'pendaftaran-elsimil', tableLabel: 'Baduta', urlId: 'baduta', defaultUrl: 'https://newsiga-siga.kemendukbangga.go.id/#/elsimil/baduta' }
+  };
+
+  function getNonTabelMeta(tipeOrTable) {
+    const k = String(tipeOrTable || '').trim().toLowerCase().replace(/[_\s]+/g, '-');
+    if (NON_TABEL_SUBMENU_META[k]) return { key: k, ...NON_TABEL_SUBMENU_META[k] };
+    if (k === 'monitoring-verval-krs' || k === 'monitoringkrs') return { key: 'monitoring-krs', ...NON_TABEL_SUBMENU_META['monitoring-krs'] };
+    if (k === 'stunting' || k === 'krskeluarga') return { key: 'krs-keluarga', ...NON_TABEL_SUBMENU_META['krs-keluarga'] };
+    if (k === 'rekapitulasi' || k === 'rekapkeluarga') return { key: 'rekap-keluarga', ...NON_TABEL_SUBMENU_META['rekap-keluarga'] };
+    if (k === 'bumil' || k === 'ibuhamil') return { key: 'ibu-hamil', ...NON_TABEL_SUBMENU_META['ibu-hamil'] };
+    if (k === 'pascasalin') return { key: 'pascapersalinan', ...NON_TABEL_SUBMENU_META['pascapersalinan'] };
+    return null;
+  }
+
+  function formatPeriodeLabel(p) {
+    const s = String(p || '').trim();
+    if (s === '1' || s === '2') return `Semester ${s}`;
+    return s;
+  }
+
   function extractTableFromFolderName(dirName) {
     if (!dirName) return '';
     const clean = String(dirName).trim().replace(/\s*\(\d+\)$/, '').trim();
@@ -376,6 +405,14 @@
     const codeMatch = clean.match(/^(\d{1,2}[A-Za-z])(?:\s*[-_(\[]|$)/i);
     if (codeMatch) {
       return normalizeTableName(`Tabel${codeMatch[1]}`);
+    }
+
+    // 3. Folder khusus halaman non-Tabel (Monitoring Verval KRS / KRS Keluarga)
+    if (/monitoring[\s_-]*(?:verval[\s_-]*)?krs/i.test(clean)) {
+      return 'Monitoring-KRS';
+    }
+    if (/krs[\s_-]*keluarga/i.test(clean)) {
+      return 'KRS-Keluarga';
     }
 
     return '';
@@ -537,6 +574,20 @@
     const db = isTahunan ? tahunanUrls : bulananUrls;
     const cleanTable = (tableName || '').trim().toLowerCase();
     const cleanTipe = (tipe || '').trim().toLowerCase();
+
+    // 0. Cek halaman non-Tabel (Monitoring KRS, KRS Keluarga, Rekap Keluarga, Catin, Ibu Hamil, Pascapersalinan, Baduta)
+    const nonTabelMeta = getNonTabelMeta(cleanTipe) || getNonTabelMeta(cleanTable);
+    if (nonTabelMeta) {
+      const searchList = []
+        .concat(Array.isArray(bulananUrls) ? bulananUrls : [])
+        .concat(Array.isArray(tahunanUrls) ? tahunanUrls : []);
+      const foundNonTabel = searchList.find(item =>
+        String(item.id || '').trim().toLowerCase() === nonTabelMeta.urlId
+      );
+      if (foundNonTabel && foundNonTabel.url) return foundNonTabel.url;
+      return nonTabelMeta.defaultUrl;
+    }
+
     const getItemName = (item) => String(item.Nama || item.nama || '').trim().toLowerCase();
     const isTableMatch = (item) => {
       const nameStr = getItemName(item);
@@ -1070,6 +1121,16 @@
         tahun = parts[currentIdx];
         currentIdx++;
       }
+    } else if (
+      currentIdx < parts.length &&
+      /^(?:[12]|semester[_\s]?[12])$/i.test(parts[currentIdx]) &&
+      currentIdx + 1 < parts.length &&
+      /^\d{4}$/.test(parts[currentIdx + 1])
+    ) {
+      const semMatch = parts[currentIdx].match(/([12])$/);
+      periode = semMatch ? semMatch[1] : parts[currentIdx];
+      tahun = parts[currentIdx + 1];
+      currentIdx += 2;
     } else if (currentIdx < parts.length && /^\d{4}$/.test(parts[currentIdx])) {
       periode = parts[currentIdx];
       tahun = parts[currentIdx];
@@ -1083,7 +1144,7 @@
       currentIdx++;
     }
 
-    // Tipe Submenu (dallap, yankb, pelayanan, elsimil, kbs, bkb, pendaftaran-elsimil)
+    // Tipe Submenu (dallap, yankb, pelayanan, elsimil, kbs, bkb, monitoring-krs, krs-keluarga, dll)
     let tipe = '';
     if (currentIdx < parts.length) {
       const curToken = parts[currentIdx].toLowerCase();
@@ -1093,17 +1154,52 @@
       if (curToken === 'yan' && nextToken === 'kb') {
         tipe = 'yankb';
         currentIdx += 2; // Lewati kedua token 'yan' dan 'kb'
+      } else if (curToken === 'monitoring' && nextToken === 'krs') {
+        tipe = 'monitoring-krs';
+        currentIdx += 2;
+      } else if (curToken === 'krs' && nextToken === 'keluarga') {
+        tipe = 'krs-keluarga';
+        currentIdx += 2;
+      } else if (curToken === 'rekap' && nextToken === 'keluarga') {
+        tipe = 'rekap-keluarga';
+        currentIdx += 2;
+      } else if (curToken === 'ibu' && nextToken === 'hamil') {
+        tipe = 'ibu-hamil';
+        currentIdx += 2;
+      } else if (curToken === 'pendaftaran' && nextToken === 'elsimil') {
+        tipe = 'pendaftaran-elsimil';
+        currentIdx += 2;
       } else if (curToken === 'yan' || curToken === 'yankb' || curToken === 'yan_kb' || curToken === 'yan-kb') {
         // Kasus 'yan' yang terpotong dari retry lama atau file dengan label 'yankb'
         tipe = 'yankb';
         currentIdx++;
-      } else if (['dallap', 'pelayanan', 'elsimil', 'kbs', 'bkb', 'pendaftaran-elsimil'].includes(curToken)) {
+      } else if (curToken === 'monitoring_krs' || curToken === 'monitoringkrs' || curToken === 'monitoring-krs') {
+        tipe = 'monitoring-krs';
+        currentIdx++;
+      } else if (curToken === 'krs_keluarga' || curToken === 'krskeluarga' || curToken === 'krs-keluarga') {
+        tipe = 'krs-keluarga';
+        currentIdx++;
+      } else if (curToken === 'rekap_keluarga' || curToken === 'rekapkeluarga' || curToken === 'rekap-keluarga') {
+        tipe = 'rekap-keluarga';
+        currentIdx++;
+      } else if (curToken === 'ibu_hamil' || curToken === 'ibuhamil' || curToken === 'ibu-hamil') {
+        tipe = 'ibu-hamil';
+        currentIdx++;
+      } else if (['dallap', 'pelayanan', 'elsimil', 'kbs', 'bkb', 'catin', 'pascapersalinan', 'baduta', 'pendaftaran-elsimil'].includes(curToken)) {
         tipe = curToken;
         currentIdx++;
       }
     }
+    if (!tipe && /monitoring[-_\s]*(?:verval[-_\s]*)?krs/i.test(`${baseName} ${fullPath}`)) {
+      tipe = 'monitoring-krs';
+    }
     if (!tipe) {
       tipe = 'dallap';
+    }
+
+    const nonTabelMeta = getNonTabelMeta(tipe);
+    if (!tableSuffixMatch && nonTabelMeta) {
+      tableName = nonTabelMeta.tableLabel;
     }
 
     // Jenis Laporan (rekap / detail)
@@ -1120,35 +1216,95 @@
       currentIdx++;
     }
 
-    // Sisa token: bisa kec saja, atau kec + desa
+    // Sisa token: bisa kec saja, atau kec + desa (untuk non-Tabel ada nama file asli SIGA di ujung kanan)
     const remaining = parts.slice(currentIdx);
     const fullRemainingStr = remaining.join('-');
 
     let kec = '';
     let desa = '';
 
-    // Cek apakah fullRemainingStr cocok dengan nama kecamatan di kab ini (misal LAWE_SIGALA-GALA, GRONG-GRONG, TANGAN-TANGAN, TIRO-TRUSEB)
-    const matchedKecByFullRemaining = masterKecByName.get(`${cleanKey(kab)}_${cleanKey(fullRemainingStr)}`);
+    if (!tableSuffixMatch && nonTabelMeta) {
+      // Pada halaman non-Tabel (Monitoring KRS, KRS Keluarga, dll), token paling kanan adalah nama file asli SIGA (misal Monitoring_KRS).
+      // Cari prefix token remaining yang cocok dengan Master Kecamatan agar nama file asli tidak dianggap sebagai Kecamatan/Desa.
+      let matchedKecLen = 0;
+      const kabKeyPrefix = cleanKey(kab);
+      for (let len = remaining.length; len >= 1; len--) {
+        const candStr = remaining.slice(0, len).join('-');
+        const candKey = cleanKey(candStr);
+        if (!candKey) continue;
+        const foundKc = kabKeyPrefix
+          ? masterKecByName.get(`${kabKeyPrefix}_${candKey}`)
+          : Array.from(masterKec.values()).find(kc => cleanKey(kc.kecName) === candKey);
+        if (foundKc) {
+          kec = candStr;
+          matchedKecLen = len;
+          break;
+        }
+      }
 
-    if (matchedKecByFullRemaining || remaining.length === 1) {
-      kec = fullRemainingStr;
-      desa = '';
-    } else if (remaining.length >= 2) {
-      const potentialKec = remaining[0];
-      const potentialDesa = remaining.slice(1).join('-');
-      const cleanPotDesa = potentialDesa.replace(/^\d+[-_ ]*/, '');
+      if (matchedKecLen > 0) {
+        const leftover = remaining.slice(matchedKecLen);
+        if (leftover.length > 0) {
+          let matchedDesaLen = 0;
+          for (let dLen = leftover.length; dLen >= 1; dLen--) {
+            const dCand = leftover.slice(0, dLen).join('-');
+            const dClean = dCand.replace(/^\d+[-_ ]*/, '');
+            const dKey = cleanKey(dClean);
+            if (!dKey) continue;
+            const foundD = (kabKeyPrefix && masterDesaByNameKey.get(`${kabKeyPrefix}_${cleanKey(kec)}_${dKey}`)) ||
+                           masterDesaByKecDesa.get(`${cleanKey(kec)}_${dKey}`);
+            if (foundD) {
+              desa = dCand;
+              matchedDesaLen = dLen;
+              break;
+            }
+          }
+          if (matchedDesaLen === 0 && (locationCode.length >= 6 || /^\d{4}/.test(leftover[0]))) {
+            desa = leftover[0];
+          }
+        }
+      } else if (locationCode.length >= 6 && masterDesaByFullCode.get(locationCode)) {
+        kec = '';
+        desa = '';
+      } else if (locationCode.length === 4 && masterKecByCode.get(locationCode)) {
+        kec = '';
+        desa = '';
+      } else if (locationCode.length === 2 && masterKab.get(locationCode)) {
+        kec = '';
+        desa = '';
+      } else if (remaining.length >= 2) {
+        kec = remaining[0];
+        const potentialDesa = remaining.slice(1).join('-');
+        const cleanPotDesa = potentialDesa.replace(/^\d+[-_ ]*/, '');
+        const matchedDesaTest = masterDesaByNameKey.get(`${cleanKey(kab)}_${cleanKey(kec)}_${cleanKey(cleanPotDesa)}`);
+        if (matchedDesaTest || /^\d{4}/.test(potentialDesa) || locationCode.length >= 6) {
+          desa = potentialDesa;
+        }
+      }
+    } else {
+      // Cek apakah fullRemainingStr cocok dengan nama kecamatan di kab ini (misal LAWE_SIGALA-GALA, GRONG-GRONG, TANGAN-TANGAN, TIRO-TRUSEB)
+      const matchedKecByFullRemaining = masterKecByName.get(`${cleanKey(kab)}_${cleanKey(fullRemainingStr)}`);
 
-      const matchedDesaTest = masterDesaByNameKey.get(`${cleanKey(kab)}_${cleanKey(potentialKec)}_${cleanKey(cleanPotDesa)}`);
-      const hasDesaPrefix = /^\d{4}/.test(potentialDesa);
-
-      // Hanya anggap desa jika benar-benar cocok master desa, atau diawali 4-digit kode desa, atau locationCode 8 digit
-      if (matchedDesaTest || hasDesaPrefix || locationCode.length >= 6) {
-        kec = potentialKec;
-        desa = potentialDesa;
-      } else {
-        // Fallback: kecamatan dengan tanda hubung
+      if (matchedKecByFullRemaining || remaining.length === 1) {
         kec = fullRemainingStr;
         desa = '';
+      } else if (remaining.length >= 2) {
+        const potentialKec = remaining[0];
+        const potentialDesa = remaining.slice(1).join('-');
+        const cleanPotDesa = potentialDesa.replace(/^\d+[-_ ]*/, '');
+
+        const matchedDesaTest = masterDesaByNameKey.get(`${cleanKey(kab)}_${cleanKey(potentialKec)}_${cleanKey(cleanPotDesa)}`);
+        const hasDesaPrefix = /^\d{4}/.test(potentialDesa);
+
+        // Hanya anggap desa jika benar-benar cocok master desa, atau diawali 4-digit kode desa, atau locationCode 8 digit
+        if (matchedDesaTest || hasDesaPrefix || locationCode.length >= 6) {
+          kec = potentialKec;
+          desa = potentialDesa;
+        } else {
+          // Fallback: kecamatan dengan tanda hubung
+          kec = fullRemainingStr;
+          desa = '';
+        }
       }
     }
 
@@ -1245,7 +1401,7 @@
       fileName,
       fullPath,
       tableName: tableName || 'Lainnya',
-      fileOwnTableName: tableSuffixMatch ? normalizeTableName(tableSuffixMatch[1]) : '',
+      fileOwnTableName: tableSuffixMatch ? normalizeTableName(tableSuffixMatch[1]) : (nonTabelMeta ? nonTabelMeta.tableLabel : ''),
       locationCode,
       periode,
       tahun,
@@ -1304,6 +1460,8 @@
     detectedPeriode = '';
     detectedTahun = '';
     detectedTipe = '';
+    detectedJenisLaporan = '';
+    detectedSasaran = '';
     totalZeroKbInEntities = 0;
 
     const tableSet = new Set();
@@ -1337,6 +1495,8 @@
       if (parsed.periode && !detectedPeriode) detectedPeriode = parsed.periode;
       if (parsed.tahun && !detectedTahun) detectedTahun = parsed.tahun;
       if (parsed.tipe && !detectedTipe) detectedTipe = parsed.tipe;
+      if (parsed.jenisLaporan && !detectedJenisLaporan) detectedJenisLaporan = parsed.jenisLaporan;
+      if (parsed.sasaran && !detectedSasaran) detectedSasaran = parsed.sasaran;
 
       if (parsed.kabCode) {
         detectedKabs.set(parsed.kabCode, (detectedKabs.get(parsed.kabCode) || 0) + 1);
@@ -2376,7 +2536,7 @@
       const levelBadge = r.level === 'desa'
         ? '<span class="badge-level badge-level-desa">🏘️ Desa</span>'
         : '<span class="badge-level badge-level-kec">🏛️ Kecamatan</span>';
-      const periodStr = [r.periode, r.tahun && r.tahun !== r.periode ? r.tahun : '', r.tipe].filter(Boolean).join(' • ');
+      const periodStr = [formatPeriodeLabel(r.periode), r.tahun && r.tahun !== r.periode ? r.tahun : '', r.tipe].filter(Boolean).join(' • ');
 
       // Chips preview wilayah 0 KB & Belum Ada
       const previewChips = [];
@@ -2697,7 +2857,7 @@
         wilayahHtml = `<strong>${escapeHtml(kecText || '-')}</strong><div style="font-size:11px; color:var(--text-secondary);">${escapeHtml(kabText)}</div>`;
       }
 
-      const periodInfo = [pf.periode, pf.tahun && pf.tahun !== pf.periode ? pf.tahun : '', pf.tipe].filter(Boolean).join(' • ');
+      const periodInfo = [formatPeriodeLabel(pf.periode), pf.tahun && pf.tahun !== pf.periode ? pf.tahun : '', pf.tipe].filter(Boolean).join(' • ');
       const statusBadge = z.hasValidCopy
         ? '<span class="badge-copy-valid" title="Ada file salinan lain untuk wilayah & tabel ini yang ukurannya sehat (> batas)">✅ Ada Salinan Sehat</span>'
         : '<span class="badge-copy-missing" title="Belum ada salinan sehat — perlu didownload ulang">🔴 Perlu Download</span>';
@@ -3207,7 +3367,7 @@
       } else if (pf.fileLevel === 'kec') {
         wilayahHtml = `<strong>${escapeHtml(kecText || '-')}</strong><div style="font-size:11px; color:var(--text-secondary);">${escapeHtml(kabText)}</div>`;
       }
-      const periodInfo = [pf.periode, pf.tahun && pf.tahun !== pf.periode ? pf.tahun : '', pf.tipe].filter(Boolean).join(' • ');
+      const periodInfo = [formatPeriodeLabel(pf.periode), pf.tahun && pf.tahun !== pf.periode ? pf.tahun : '', pf.tipe].filter(Boolean).join(' • ');
 
       return `<tr>
         <td class="cell-center">
@@ -3907,7 +4067,7 @@
         wilayahHtml = `<strong>${escapeHtml(kecText || '-')}</strong><div style="font-size:11px; color:var(--text-secondary);">${escapeHtml(kabText)}</div>`;
       }
 
-      const periodInfo = [pf.periode, pf.tahun && pf.tahun !== pf.periode ? pf.tahun : '', pf.tipe].filter(Boolean).join(' • ');
+      const periodInfo = [formatPeriodeLabel(pf.periode), pf.tahun && pf.tahun !== pf.periode ? pf.tahun : '', pf.tipe].filter(Boolean).join(' • ');
 
       let analysisHtml = '';
       if (it.status === 'matched') {
@@ -4612,8 +4772,8 @@
           periode: fileObj?.periode || detectedPeriode || '',
           tahun: fileObj?.tahun || detectedTahun || '',
           tipe: fileObj?.tipe || detectedTipe || 'dallap',
-          jenisLaporan: fileObj?.jenisLaporan || '',
-          sasaran: fileObj?.sasaran || '',
+          jenisLaporan: fileObj?.jenisLaporan || detectedJenisLaporan || '',
+          sasaran: fileObj?.sasaran || detectedSasaran || '',
           isZeroKb,
           sourceFileName: fileObj?.name || ''
         });
@@ -4847,9 +5007,21 @@
         let tipe = item.tipe || detectedTipe || 'dallap';
         if (tipe === 'yan' || tipe === 'yan-kb' || tipe === 'yan_kb') tipe = 'yankb';
 
+        const nonTabelMeta = getNonTabelMeta(tipe) || getNonTabelMeta(tableName);
+        if (nonTabelMeta) {
+          tipe = nonTabelMeta.key;
+        }
+        const isMonitoringKrs = (tipe === 'monitoring-krs');
+
         const periodeRaw = item.periode || detectedPeriode || '';
-        const isTahunan = Boolean(periodeRaw && /^\d{4}$/.test(periodeRaw));
-        const periodeVal = periodeRaw || (isTahunan ? '2026' : 'Februari');
+        const isTahunan = isMonitoringKrs ? false : Boolean(periodeRaw && /^\d{4}$/.test(periodeRaw));
+        const periodeVal = (() => {
+          if (isMonitoringKrs) {
+            const mSem = String(periodeRaw || '').match(/([12])/);
+            return mSem ? mSem[1] : '1';
+          }
+          return periodeRaw || (isTahunan ? '2026' : 'Februari');
+        })();
         const tahunVal = item.tahun || detectedTahun || (isTahunan ? periodeVal : '2026');
         const isDesaItem = (item.fileLevel === 'desa');
         const isKabItem = (item.fileLevel === 'kab');
@@ -4865,11 +5037,14 @@
         const desaFormatted = isDesaItem
           ? (item.desaCode ? `${item.desaCode} - ${(item.desa || '').toUpperCase()}` : (item.desa || '').toUpperCase())
           : '';
-        const jenisLaporanVal = item.jenisLaporan || ((tipe === 'pelayanan' || tipe === 'yankb') ? 'rekap' : '');
+        const jenisLaporanVal = item.jenisLaporan || detectedJenisLaporan || ((tipe === 'pelayanan' || tipe === 'yankb') ? 'rekap' : '');
+        const menuVal = nonTabelMeta ? nonTabelMeta.menu : 'laporan';
+        const submenuVal = nonTabelMeta ? nonTabelMeta.key : (tipe === 'yankb' ? 'yan-kb' : tipe);
+        const tabelNameVal = nonTabelMeta ? nonTabelMeta.urlId : tableName;
 
         const renameContext = {
-          menu: 'laporan',
-          submenu: tipe,
+          menu: menuVal,
+          submenu: submenuVal,
           periode: periodeVal,
           tahun: tahunVal,
           kab: kabUpper,
@@ -4879,8 +5054,8 @@
           desa: desaFormatted,
           desaCode: isDesaItem ? (item.desaCode || '') : '',
           jenisLaporan: jenisLaporanVal,
-          sasaran: item.sasaran || '',
-          tabelName: tableName,
+          sasaran: item.sasaran || detectedSasaran || '',
+          tabelName: tabelNameVal,
           folderMode: chosenFolderMode,
           kotaAsli: kabUpper,
           isBatchKabupaten: true,
@@ -4896,7 +5071,7 @@
           kabCode: item.kabCode || '',
           kecCode: isKabItem ? '' : (item.kecCode || ''),
           desaCode: isDesaItem ? (item.desaCode || '') : '',
-          sasaran: item.sasaran || '',
+          sasaran: item.sasaran || detectedSasaran || '',
           renameContext: renameContext
         };
 
@@ -4910,13 +5085,13 @@
           faskes: desaFormatted,
           jenisLaporan: jenisLaporanVal,
           rw: '',
-          sasaran: item.sasaran || '',
-          menu: 'laporan',
-          submenu: tipe === 'yankb' ? 'yan-kb' : tipe,
+          sasaran: item.sasaran || detectedSasaran || '',
+          menu: menuVal,
+          submenu: submenuVal,
           progressKey: progressKey,
           openDelay: 5,
           folderMode: chosenFolderMode,
-          tabelName: tableName,
+          tabelName: tabelNameVal,
           kotaAsli: kabUpper,
           isBatchKabupaten: true,
           conflictAction: conflictAction
